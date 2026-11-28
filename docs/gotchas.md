@@ -8,38 +8,28 @@ before editing handlers.
 ## 1. Respond exactly once; the method depends on `requires_ack`
 
 - **`requires_ack=False` (default):** the handler must **`return`** a dict — normally
-  `return await ctx.callback(...)`. The router does `response = await coroutine(ctx); return jsonify(response)`
-  ([server.py:293](src/disunity/server.py:293)). If you `return None`, `jsonify(None)` is sent and
-  Discord gets a malformed/empty response (the interaction effectively fails).
-- **`requires_ack=True`:** the router **immediately** returns a deferred response and runs your
-  handler as a background `asyncio.create_task` ([server.py:285](src/disunity/server.py:285)). The
-  handler must use **`await ctx.followup(...)`**. Its return value is **discarded**. Calling
-  `ctx.callback` in an acked handler builds a dict that goes nowhere.
+  `return await ctx.callback(...)`. `dispatch` returns that dict as the response
+  ([server.py:357](src/disunity/server.py:357)). A non-dict return logs a warning
+  ([server.py:362](src/disunity/server.py:362)) and Discord gets an invalid response (the interaction fails).
+- **`requires_ack=True`:** the router **immediately** returns a deferred response and runs your handler
+  as a background task ([server.py:350](src/disunity/server.py:350)). The handler must use
+  **`await ctx.followup(...)`**. Its return value is **discarded**; `ctx.callback` builds a dict that
+  goes nowhere.
 
-**When is ack mandatory?** Discord requires *some* response within **3 seconds**. If your handler
-does slow work (DB, external HTTP, anything that may exceed ~3s) before it can produce a message,
-you **must** set `requires_ack=True` so the framework defers immediately; otherwise the interaction
-times out and the user sees "This interaction failed." If the handler always replies fast, leave
-`requires_ack=False`.
+**When is ack mandatory?** Discord requires *some* response within **3 seconds**. If the handler does
+slow work (DB, external HTTP, anything that may exceed ~3s) before it can produce a message, set
+`requires_ack=True`; otherwise the user sees "This interaction failed." If it always replies fast,
+leave `requires_ack=False`. The server logs a warning when the initial response is ready later than
+`late_response_warning` (2.5s) after the interaction was created ([server.py:410](src/disunity/server.py:410)).
 
 ---
 
-## 2. `requires_ephemeral=True` crashes acked **commands** (real bug)
+## 2. `requires_ephemeral` on acked handlers
 
-In the command ack branch:
-```python
-response = {"type": 5}                      # no "data" key
-if coroutine.ephemeral:
-    response["data"]["flags"] = 64          # KeyError: 'data'
-```
-([server.py:279-283](src/disunity/server.py:279)). So `@Package.command("x", True, True)` (or an
-acked `SubOption(..., requires_ephemeral=True)`) raises `KeyError` at request time and never responds.
-
-**Workaround:** use `@Package.command("x", True)` (ephemeral=False) and make the message ephemeral on
-the follow-up: `await ctx.followup(..., ephemeral=True)`.
-
-The **component** ack branch builds the `data` dict correctly
-([server.py:319](src/disunity/server.py:319)), so `requires_ephemeral=True` works for components.
+`requires_ephemeral=True` (with `requires_ack=True`) works for commands, sub commands (`SubOption`)
+and components. The deferred response gets `"data": {"flags": 64}`, e.g. `{"type": 5, "data":
+{"flags": 64}}` for a command ([server.py:424](src/disunity/server.py:424)). For components (type 6)
+Discord ignores the flag; followups choose their own visibility. Without `requires_ack` it has no effect.
 
 ---
 
@@ -47,14 +37,11 @@ The **component** ack branch builds the `data` dict correctly
 
 `ctx.callback(response_type=...)`:
 - **`4`** (default) — send a new message.
-- **`7`** (`UPDATE_MESSAGE`) — **component handlers only**: edit the message the button/select is on,
-  rather than posting a new message. This is how you update a button's own message in a non-acked
-  component handler.
-- **`6`** (`DEFERRED_UPDATE_MESSAGE`) — the "acknowledge silently, edit later" defer for components.
-  The framework emits this automatically when a component has `requires_ack=True`; you don't pass it
-  to `callback` yourself.
-- **`5`** — command defer; emitted automatically for acked commands.
-- **`9`** — modal; use `ctx.modal_response()` instead.
+- **`7`** (`UPDATE_MESSAGE`) — **component handlers only**: edit the message the button/select is on.
+- **`6`** (`DEFERRED_UPDATE_MESSAGE`) — emitted automatically for acked components and for acked modal
+  submits that came from a message, and for a silent `global_check` block on components.
+- **`5`** — emitted automatically for acked commands (and acked modal submits not from a message).
+- **`9`** — modal; use `ctx.modal_response()`.
 
 Full table: [context.md](context.md).
 
@@ -62,94 +49,139 @@ Full table: [context.md](context.md).
 
 ## 4. Component / modal routing is by `custom_id` prefix before the first `-`
 
-Router: `self.__cache.components.get(str(context.custom_id).split("-")[0], None)`
-([server.py:299](src/disunity/server.py:299), and the same for modal submit at
-[server.py:358](src/disunity/server.py:358)).
+Router ([server.py:328](src/disunity/server.py:328)): `utils.parse_custom_id(custom_id)` gives the name
+that is looked up in the component cache (same for modal submits); `ctx.component_name` /
+`ctx.custom_args` use the same function. Build ids with `make_custom_id` (rejects `-` inside parts and
+ids over 100 characters).
 
-Rules:
-- The `@Package.component("NAME")` registers under `NAME`.
-- The `custom_id` you assign to the actual button/select/modal must be `f"{NAME}-{anything}"` (or
-  exactly `NAME` with no dash). Everything after the first `-` is your free-form per-instance tag
-  (interaction id, target user id, page number, etc.) and is readable as `ctx.custom_id`.
-- **The component NAME must not contain `-`.** If it does, routing splits at the wrong place and the
-  handler won't be found (`ComponentNotFound`).
-- Modals route the same way: a `Modal(custom_id="apply-form")` is handled by `@Package.component("apply")`.
+- `@Package.component("NAME")` registers under `NAME`.
+- The `custom_id` of the button/select/modal must be `f"{NAME}-{anything}"` (or exactly `NAME`).
+  Everything after the first `-` is your per-instance tag, readable as `ctx.custom_id`.
+- **Component names containing `-` raise `ValueError` at decoration time**
+  ([package.py:92](src/disunity/package.py:92)).
+- Modals route the same way: `Modal(custom_id="apply-form")` is handled by `@Package.component("apply")`.
+- Unknown prefix → `ComponentNotFound`.
 
 ---
 
-## 5. Component `timeout` only protects **non-acked** components
+## 4b. A crashing handler shows "Something went wrong" (only if `error_handler` swallows)
 
-`Component.__call__` ([identifiers.py:120](src/disunity/identifiers.py:120)):
-- `timeout` is the number of seconds after the **source message's** `timestamp` during which the
-  component is valid. `timeout=0.0` (default) = no timeout.
-- If expired and the component is **not** acked, the handler is skipped and an ephemeral "This
-  component has timed out." message (type 4) is returned.
-- If the component **is** acked (`requires_ack=True`), the timeout check is bypassed entirely
-  (`if not self.ack:` guards the return) — the handler runs no matter how old the message is.
-- The timestamp is read from `ctx.raw["message"]["timestamp"]`; this only exists for message
-  components, not modal submits.
+When a handler raises and your `error_handler` does not re-raise, the user gets
+`DisunityServer.error_message` as an ephemeral message (a type-4 response, or a followup for acked
+handlers). Set `error_message = None` to keep the old behavior (nothing sent). With the default
+re-raising `error_handler` nothing changes. See [server.md](server.md).
+
+---
+
+## 5. Component `timeout` applies to acked components and modal submits too
+
+`Component.is_expired` ([identifiers.py:119](src/disunity/identifiers.py:119)), enforced in
+`dispatch` ([server.py:345](src/disunity/server.py:345)):
+- `timeout` = seconds after the **creation time of the component's message**
+  (`ctx.raw["message"]["timestamp"]`). `0.0` (default) = never.
+- Enforced regardless of `requires_ack`, and for modal submits that carry a message.
+- When expired the response is an ephemeral type-4 "This component has timed out." and the handler
+  does **not** run (`global_after_interaction` still does).
+- Interactions without `message` (e.g. a modal opened from a slash command) never expire.
+- `global_check` and `global_before_interaction` run **before** the timeout check.
 
 ---
 
 ## 6. Interaction token & timing lifetimes
 
 - **3 seconds:** the initial response (ack/defer or `callback`) must reach Discord within ~3s.
-- **~15 minutes:** the interaction token is valid for follow-ups/edits for ~15 minutes after the
-  interaction. `ctx.followup` and `Message.edit_as_webhook` use this token; after expiry they fail
-  (`Message.edit_as_webhook` translates Discord codes `10015`/`50027` into `ExpiredInteractionError`,
-  [message.py:75](src/disunity/models/message.py:75)).
-- `ctx.followup` raises `InvalidMethodUse` if called before the interaction is acked
-  ([context.py:94](src/disunity/models/context.py:94)).
+- **~15 minutes:** the token is valid for follow-ups/edits. After that `ctx.followup` raises
+  `HTTPRequestError`; `Message.edit_as_webhook` translates Discord codes `10015`/`50027` into
+  `ExpiredInteractionError` ([message.py:65](src/disunity/models/message.py:65)) and re-raises any other
+  `HTTPRequestError`.
+- `ctx.followup` and `ctx.edit_original` raise `InvalidMethodUse` if called before the interaction is acked
+  ([context.py:186](src/disunity/models/context.py:186)).
 
 ---
 
-## 7. Async / ordering assumptions
+## 7. Followup "Unknown Webhook" (10015) right after deferring
 
-- Acked handlers run via `asyncio.create_task(...)`; the HTTP response (the defer) returns
-  immediately and **concurrently**. Don't assume the handler finished before the response is sent —
-  it hasn't.
-- `make_https_request` opens a **new** `aiohttp.ClientSession` per call
-  ([server.py:159](src/disunity/server.py:159)). There's no connection pooling across calls.
-- The server uses module-level globals for credentials/config via `self.config`; client-credential
-  tokens are cached until half their `expires_in` elapses ([server.py:96](src/disunity/server.py:96)).
-- Handlers are plain methods on a **single shared package instance** (`register_package` stores one
-  instance). Any mutable instance state is shared across all concurrent interactions — guard it if
-  you mutate it.
-
----
-
-## 8. `global_check` semantics are strict-`True`
-
-`if check != True:` ([server.py:270](src/disunity/server.py:270)). Only the literal `True` proceeds.
-- Return `True` → run the handler.
-- Return a `dict` with a `"type"` key → that dict becomes the interaction response; handler skipped.
-- Return anything else (including truthy non-`True` values like `1` or a non-`"type"` dict) → server
-  responds with bare `PONG` and skips the handler. A `PONG` to a command/component interaction is not
-  a valid user-visible response, so the interaction silently does nothing. Always return real `True`
-  or a `{"type": ...}` dict.
-
-`global_after_interaction` is **not** called on the autocomplete path, and for acked handlers it is
-awaited inside the background task (not fire-and-forget). See [server.md](server.md).
+Right after the deferred response is returned, Discord sometimes hasn't processed it yet when the first
+followup arrives, and answers `Unknown Webhook` (code 10015). `ctx.followup` handles this
+([context.py:334](src/disunity/models/context.py:334)):
+- It retries 10015 up to **3 times** (sleeping **0.5s, 1s, 2s**), only while within **10s** of
+  `ctx.deferred_at`.
+- It logs a **warning** including `ctx.timing_summary()` when a followup succeeded after retrying, and
+  when it finally failed (then the `HTTPRequestError` is re-raised). If the deferral itself went out
+  >3s after the interaction was created, the log hints that the token was already dead — the event
+  loop was probably blocked.
+- `ctx.followup` and `ctx.edit_original` / `get_original` / `delete_original` retry (they share
+  `_webhook_request`); other calls using the token (`Message.edit_as_webhook`, ...) do not.
+- Server side: a warning is logged when the initial response/deferral is ready >`late_response_warning`
+  (2.5s) after creation ([server.py:410](src/disunity/server.py:410)). If you see these, something
+  blocks the event loop or the handler is too slow before responding.
 
 ---
 
-## 9. Decorated methods must be `async`, and discovery skips dunders
+## 8. Async / ordering assumptions
 
-- All four decorators raise `TypeError` at import time if the wrapped function isn't a coroutine
-  function ([package.py:38](src/disunity/package.py:38) etc.). `staticmethod`-wrapped coroutines are
-  supported (unwrapped automatically).
-- `unpack()` only discovers coroutine members whose names don't start **or** end with `__`
-  ([package.py:184](src/disunity/package.py:184)). Don't name a handler `__call__`-style.
-- Non-decorated coroutine methods (no `__data__`) are silently skipped — a typo in the decorator that
-  drops the marker attributes means the handler just never registers (no error).
+- Acked handlers run as background tasks; the HTTP response (the defer) returns first and
+  **concurrently**. Tasks are kept referenced and their unhandled exceptions are logged
+  ([server.py:489](src/disunity/server.py:489)).
+- `make_https_request` uses **one shared** `aiohttp.ClientSession`, created lazily on the running loop
+  and closed by an `after_serving` hook ([server.py:157](src/disunity/server.py:157)). Creating it
+  outside the serving loop is a problem — see #11.
+- Client-credential tokens are cached in `self.config` until half their `expires_in` elapses
+  ([server.py:192](src/disunity/server.py:192)).
+- Handlers are plain methods on a **single shared package instance**. Mutable instance state is shared
+  across all concurrent interactions — guard it if you mutate it.
 
 ---
 
-## 10. Misc source quirks (don't rely on these)
+## 9. `global_check` semantics are strict-`True`
 
-- `UserTextInput` emits only one of `value` / `placeholder` / `min_length` (if/elif chain) — see
-  [components.md](components.md).
-- `Button` always includes a `custom_id` key even for `LINK` buttons; pass `custom_id=None` for links.
+`if check != True:` ([server.py:337](src/disunity/server.py:337)). Only the literal `True` proceeds.
+- `True` → run the handler.
+- A `dict` with a `"type"` key → that dict is the response; handler skipped.
+- Anything else (including truthy `1`, `None`, `False`, a dict without `"type"`) → handler skipped and
+  - **components** (and modal submits from a message) get `{"type": 6}`: silently acknowledged;
+  - **commands** get a bare PONG (`{"type": 1}`) and Discord shows "interaction failed".
+  To block a command visibly, return `await ctx.callback(..., ephemeral=True)`.
+
+Hook/error ordering: `global_after_interaction` runs in the background after the handler **even if the
+handler raised**, and is not called for autocomplete. `error_handler` is always called inside the
+`except` block, also for exceptions raised by `global_after_interaction`. See [server.md](server.md).
+
+---
+
+## 10. Decorated methods must be `async`, and discovery skips dunders
+
+- All four decorators raise `TypeError` at import time if the function isn't a coroutine function
+  ([package.py:27](src/disunity/package.py:27)). `staticmethod`-wrapped coroutines are unwrapped.
+- `unpack()` skips names that start **and** end with `__` ([package.py:150](src/disunity/package.py:150)).
+- Undecorated coroutine methods are silently skipped.
+- Registering the same command / component / autocomplete name twice logs a **warning** (last wins).
+  Several `@Package.sub` for the same base and group merge instead of overwriting.
+
+---
+
+## 11. Sync `before_serving` runs in a worker thread
+
+Quart runs **sync** `before_serving` functions in a worker thread (`ensure_async`), not on the
+serving event loop. Anything that creates an `aiohttp.ClientSession`, `asyncio.Lock`/tasks, or
+otherwise touches the loop — in a package `__init__` or `setup(app)` called from such a hook — binds to
+the wrong loop (or none). Use an **async** `before_serving` hook:
+
+```python
+@server.before_serving
+async def load_packages():          # async, so it runs on the serving loop
+    for module in ...:
+        server.load_package(module)
+```
+
+(`DisunityServer` itself re-creates its HTTP session when the running loop differs
+([server.py:157](src/disunity/server.py:157)), but your own sessions/objects won't.)
+
+---
+
+## 12. Misc
+
 - Only CHAT_INPUT slash commands are clearly supported; USER/MESSAGE context-menu commands are
-  **UNVERIFIED** (commands are all stored/looked up under type key `"2"`). See [commands.md](commands.md).
-- `utils.__version__` (`0.1.3`) ≠ package version (`0.1.17`).
+  **UNVERIFIED** (`ctx.target_id` and the `get_target_*` helpers read the payload but are only unit tested). See [commands.md](commands.md).
+- `ctx.values` for select menus are strings (option values are always sent as `str`).
+- `quart.flask_patch` is not used anymore: `from quart import request`.

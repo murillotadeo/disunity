@@ -1,18 +1,18 @@
 # disunity — Agent Reference
 
 > **Audience:** an AI coding agent grounding edits in a project that uses `disunity`.
-> Every entry is sourced from the repo at the pinned commit. Anything not verifiable
+> Every entry is sourced from the repo source at version 0.2.0. Anything not verifiable
 > from source is marked **UNVERIFIED**.
 
-## Version / pin
+## Version
 
-- **Git commit:** `61d0767e4c9a21db4141143b56d0c4d30bcb9ba9` (2024-09-08)
-- **Branch:** `main`
-- **`pyproject.toml` version:** `0.1.17` ([pyproject.toml:13](pyproject.toml:13))
-- **`disunity.utils.__version__`:** `"0.1.3"` ([src/disunity/utils.py:3](src/disunity/utils.py:3))
-  - ⚠️ The two version strings disagree. `__version__` is stale; the package build version is `0.1.17`.
-- **Python:** requires `>=3.10.0` (uses PEP 604 `X | Y` unions and `match`/`case`).
-- **Runtime deps:** `aiohttp>=3.6.0,<3.8.0`, `PyNaCl>=1.5.0`, `requests>=2.26.0`, `quart>=0.17.0`.
+- **Version:** `0.2.0` — `disunity.__version__` ([src/disunity/__init__.py:1](src/disunity/__init__.py:1)).
+  `pyproject.toml` reads it dynamically (`version = { attr = "disunity.__version__" }`);
+  `disunity.utils.__version__` re-exports it ([src/disunity/utils.py:3](src/disunity/utils.py:3)).
+- **Python:** requires `>=3.10`.
+- **Runtime deps** (real `[project].dependencies`): `quart>=0.20`, `aiohttp>=3.9`, `PyNaCl>=1.5`.
+  `requests` is no longer used. Dev extra: `pip install -e .[dev]` (pytest, pytest-asyncio).
+- `quart.flask_patch` is gone: in handlers/hooks use `from quart import request`.
 
 ## What disunity is
 
@@ -37,16 +37,18 @@ respond (`ctx.callback`, `ctx.followup`, `ctx.modal_response`).
 | [models.md](models.md) | `User`, `Member`, `Message`, `Attachment`, `Embed`. |
 | [errors.md](errors.md) | Exception types and when they raise. |
 | [utils.md](utils.md) | `InteractionTypes`, `InteractionCallbackTypes`, avatar helpers. |
-| [gotchas.md](gotchas.md) | **Read this.** Non-obvious invariants: when ack is mandatory, the `requires_ephemeral` command crash, `response_type` meanings, `custom_id` naming rules, timeout semantics, token lifetimes, async footguns. |
+| [gotchas.md](gotchas.md) | **Read this.** Non-obvious invariants: when ack is mandatory, `response_type` meanings, `custom_id` naming rules, timeout semantics, token lifetimes / Unknown Webhook (10015) retries, sync `before_serving` runs in a thread, async footguns. |
 
 ## Public import surface
 
 Top-level (`disunity/__init__.py`): `utils`, `Embed`, `SubOption`, `Message`, `Attachment`,
-`Package`, `DisunityServer`. ([src/disunity/__init__.py:1](src/disunity/__init__.py:1))
+`Package`, `DisunityServer`, `__version__`. ([src/disunity/__init__.py:1](src/disunity/__init__.py:1))
 
 `disunity.models` re-exports: `ActionRow`, `Button`, `ButtonStyles`, `MenuOption`, `Modal`,
 `SelectMenu`, `SelectMenuOption`, `TextInputStyles`, `UserTextInput`, `Context`, `Member`,
 `Message`, `User`, `Attachment`. ([src/disunity/models/__init__.py:1](src/disunity/models/__init__.py:1))
+
+Exceptions: `disunity.errors` (base class `DisunityError`); `ExpiredInteractionError` / `MissingTokenError` live in `disunity.models.message`; `EmptyEmbedError` in `disunity.embed`.
 
 Note: `Context` is **not** exported from the top-level `disunity` package; import it from
 `disunity.models` or `disunity.models.context`. It is rarely constructed by user code (the server
@@ -62,7 +64,7 @@ A minimal bot is two pieces: the server, and one or more packages loaded into it
 import pathlib
 import disunity
 
-# All three args are REQUIRED (the README's no-arg DisunityServer() example is outdated).
+# public_key, client_secret and client_id are REQUIRED.
 server = disunity.DisunityServer(
     public_key="<APPLICATION_PUBLIC_KEY>",   # hex string from the Discord dev portal
     client_secret="<CLIENT_SECRET>",
@@ -77,7 +79,7 @@ async def load_packages():
         server.load_package(module)          # imports the module and calls its setup(server)
 
 if __name__ == "__main__":
-    server.run()  # Quart's run(); for production use an ASGI server (gunicorn/uvicorn/hypercorn)
+    server.run()  # Quart dev server; for production serve `main:server` with an ASGI server (hypercorn/uvicorn)
 ```
 
 ### `packages/general.py`
@@ -109,7 +111,7 @@ A handler responds in **exactly one** of two ways, decided by the decorator's `r
   by `return await ctx.callback(...)` (or `return await ctx.modal_response(...)`, or a raw dict).
   The returned dict is what the server sends back to Discord. Do **not** call `ctx.followup`.
 - **`requires_ack=True`:** the server **immediately** sends a "deferred" (thinking…) response and
-  runs your handler as a background `asyncio` task. Inside the handler you must use
+  runs your handler as a background `asyncio` task (`requires_ephemeral=True` makes the deferral ephemeral). Inside the handler you must use
   **`await ctx.followup(...)`** to send the real message. The handler's return value is **discarded**.
   Calling `ctx.callback` here does nothing useful.
 

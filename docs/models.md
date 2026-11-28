@@ -1,4 +1,4 @@
-# Data models — `User`, `Member`, `Message`, `Attachment`, `Embed`
+# Data models — `User`, `Member`, `Message`, `Attachment`, `Role`, `Channel`, `ResolvedAttachment`, `Embed`
 
 These wrap Discord payload data and/or build outgoing JSON. `User`, `Member`, `Message`,
 `Attachment` are re-exported from `disunity.models`; `Embed`, `Message`, `Attachment` are also at the
@@ -9,41 +9,40 @@ top level (`disunity.Embed`, `disunity.Message`, `disunity.Attachment`).
 ## `User(received)`
 **Source:** [src/disunity/models/user.py:4](src/disunity/models/user.py:4)
 
-Constructed by the framework from a Discord user object. Attributes:
+Constructed by the framework from a Discord user object. Missing keys are tolerated. Attributes:
 
 | Attribute | Type | Meaning |
 |-----------|------|---------|
 | `raw` | `dict` | Original payload. |
 | `id` | `int` | User id. |
-| `name` | `str` | `username`. |
-| `global_name` | `str` | Display name (new username system). |
-| `discriminator` | `int` | Legacy discriminator (`0` for migrated accounts). |
+| `name` | `str` | `username` (`""` if absent). |
+| `global_name` | `str \| None` | Global display name. |
+| `discriminator` | `int` | Legacy discriminator (`0` on the new username system). |
 | `avatar_decoration` | `str` | `avatar_decoration` or `""`. |
 | `public_flags` | `int` | Public flags bitfield (default `0`). |
+| `bot` | `bool` | Whether the user is a bot. |
 
 Properties:
-- `avatar_url` → CDN avatar URL via `utils.return_avatar_as_cdn(raw["avatar"], id)`. ⚠️ Reads
-  `self.raw["avatar"]` directly; raises `KeyError` if the payload had no `avatar` key.
-- `username` → `f"{name}#{discriminator}"` (legacy format).
-- `mention` → `f"<@!{id}>"`.
-
-> Requires `username`, `global_name`, `discriminator` keys present, or `__init__` raises `KeyError`.
+- `avatar_url` → CDN avatar URL; without an avatar, the default avatar (`(id >> 22) % 6` for new
+  usernames, `discriminator % 5` for legacy) via `utils.return_avatar_as_cdn`.
+- `display_name` → `global_name or name`.
+- `username` → `name` for new-system users; `name#0001` (zero-padded) for legacy discriminators.
+  (No more trailing `#0`.)
+- `mention` → `f"<@{id}>"`.
 
 ---
 
-## `Member(received)`
+## `Member(received, guild_id=None)`
 **Source:** [src/disunity/models/member.py:5](src/disunity/models/member.py:5)
 
-Guild member wrapper. Attributes: `raw`, `deaf` (bool), `pending` (bool, default `False`),
-`joined_at` (raw str), `mute` (bool), `nick` (str), `permissions` (int, default `0`),
-`roles` (`list[int]`), `user` (`User`), `flags` (int).
+Guild member wrapper (the server passes the interaction's `guild_id`). Attributes: `raw`, `guild_id`,
+`deaf`, `pending`, `joined_at` (raw str), `mute`, `nick`, `permissions` (int), `roles` (`list[int]`),
+`user` (`User | None`), `flags`. All keys are optional.
 
-Property `server_avatar_url` → guild-specific avatar CDN URL, or `None` when the member has no guild
-avatar. ⚠️ It checks `self.raw["avatar"] != "None"` (string comparison), so behavior depends on the
-exact payload value.
-
-> `__init__` requires `deaf`, `joined_at`, `mute`, `nick`, `roles`, `user`, `flags` keys — missing
-> any raises `KeyError`.
+- `server_avatar_url` → guild-specific avatar URL
+  (`cdn.../guilds/{guild_id}/users/{user_id}/avatars/{hash}.png|gif`), or `None` when the member has no
+  guild avatar (or `guild_id`/`user` is unknown).
+- `display_avatar_url` → guild avatar if set, else the user's avatar URL.
 
 ---
 
@@ -59,10 +58,10 @@ Outgoing file for `ctx.followup(attachments=...)`.
 | `description` | `str` | `None` | Alt text / description. |
 
 Properties (`filename`, `content`, `description`) are read/write. `as_dict()` →
-`{"filename", "description", "content"}`.
+`{"filename", "content"[, "description"]}`.
 
 > In `followup`, attachments are sent as multipart `files[<index>]` with the JSON `attachments`
-> array referencing the same indices ([src/disunity/models/context.py:112](src/disunity/models/context.py:112)).
+> array referencing the same indices ([src/disunity/models/context.py:197](src/disunity/models/context.py:197)).
 
 ```python
 from disunity import Attachment
@@ -73,7 +72,7 @@ await ctx.followup("Here you go", attachments=att)   # acked handler
 ---
 
 ## `Message(raw_message, server, token=None)`
-**Source:** [src/disunity/models/message.py:20](src/disunity/models/message.py:20)
+**Source:** [src/disunity/models/message.py:21](src/disunity/models/message.py:21)
 
 Returned by `ctx.followup(...)`. Wraps a created/fetched message and offers edit/delete helpers.
 You normally receive one rather than construct it.
@@ -82,31 +81,56 @@ Attributes: `server`, `raw`, `id` (int), `author` (`User | None`), `channel_id`,
 `components` (list), `embeds` (list), `attachments`, `content` (str),
 `interaction_token` (str | None — the token used for webhook edits).
 
-> ⚠️ `attachments` reads `raw_message.get("attachements")` — **misspelled** key, so it's almost
-> always `None` regardless of actual attachments. Treat `Message.attachments` as unreliable.
-
 ### `await message.edit_as_webhook(content=None, embeds=None, components=None) -> Message`
-**Source:** [src/disunity/models/message.py:42](src/disunity/models/message.py:42)
-PATCHes the message via the interaction webhook
-(`webhooks/{client_id}/{interaction_token}/messages/{id}`). `None` args keep the existing value.
-Single `Embed`/`ActionRow` are wrapped in a list. On a non-2xx with Discord error code `10015`/`50027`
-raises `ExpiredInteractionError`. Mutates the object (`remake`) and returns `self`.
+**Source:** [src/disunity/models/message.py:65](src/disunity/models/message.py:65)
+PATCHes via the interaction webhook (`webhooks/{client_id}/{interaction_token}/messages/{id}`). **Only
+the fields you pass are sent** (`None` = leave unchanged; if nothing is passed, no request is made).
+A single `Embed`/`ActionRow` is wrapped in a list. On Discord error code `10015`/`50027` raises
+`ExpiredInteractionError`; **any other** `HTTPRequestError` is re-raised (previously silently ignored).
+Updates the object (`remake`) and returns `self`.
 
 ### `await message.edit_as_bot(content=None, embeds=None, components=None) -> Message`
-**Source:** [src/disunity/models/message.py:81](src/disunity/models/message.py:81)
-PATCHes via the bot API (`channels/{channel_id}/messages/{id}`). **Raises `MissingTokenError`** if no
-`bot_token` is configured. Returns `self`.
+**Source:** [src/disunity/models/message.py:90](src/disunity/models/message.py:90)
+PATCHes via the bot API (`channels/{channel_id}/messages/{id}`); sends only provided fields.
+**Raises `MissingTokenError`** without a `bot_token`. Returns `self`.
 
 ### `await message.delete_as_webhook()`
-**Source:** [src/disunity/models/message.py:117](src/disunity/models/message.py:117)
-DELETEs via the interaction webhook.
+**Source:** [src/disunity/models/message.py:113](src/disunity/models/message.py:113)
 
 ### `await message.delete_as_bot()`
-**Source:** [src/disunity/models/message.py:123](src/disunity/models/message.py:123)
-DELETEs via the bot API. **Raises `MissingTokenError`** without a bot token.
+**Source:** [src/disunity/models/message.py:119](src/disunity/models/message.py:119)
+**Raises `MissingTokenError`** without a bot token.
 
 `MissingTokenError` / `ExpiredInteractionError` are defined in
-[src/disunity/models/message.py:8](src/disunity/models/message.py:8).
+[src/disunity/models/message.py:9](src/disunity/models/message.py:9) and subclass `DisunityError`.
+
+---
+
+## `Role(raw)`
+**Source:** [src/disunity/models/role.py:3](src/disunity/models/role.py:3)
+
+A role from `ctx.resolved["roles"]` (returned by `ctx.get_role`). Only `id` is required; every other
+key falls back to a default. Re-exported from `disunity.models` (not the top-level package).
+
+Attributes: `raw`, `id: int`, `name: str` (`""`), `color: int` (0), `hoist: bool`, `position: int` (0),
+`permissions: int` (`int()` of the string, 0), `managed: bool`, `mentionable: bool`, `icon: str | None`,
+`unicode_emoji: str | None`, `flags: int` (0). Property `mention` → `<@&id>`.
+
+## `Channel(raw)`
+**Source:** [src/disunity/models/channel.py:3](src/disunity/models/channel.py:3)
+
+A **partial** channel from `ctx.resolved["channels"]` (returned by `ctx.get_channel`). Only `id` is
+required. Attributes: `raw`, `id: int`, `type: int` (0; compare with `utils.ChannelTypes`),
+`name: str | None`, `parent_id: int | None`, `permissions: int` (the invoker's permissions in the
+channel, 0 if absent), `nsfw: bool`, `thread_metadata: dict | None`. Property `mention` → `<#id>`.
+
+## `ResolvedAttachment(raw)`
+**Source:** [src/disunity/models/resolved_attachment.py:3](src/disunity/models/resolved_attachment.py:3)
+
+A file **uploaded by a user** in an attachment option (returned by `ctx.get_attachment`). Not to be
+confused with `Attachment`, which is a file *you* upload with a response. Only `id` is required.
+Attributes: `raw`, `id: int`, `filename: str`, `size: int` (0), `url: str`, `proxy_url: str`,
+`content_type`, `description`, `title`, `height`, `width` (all `None` when absent), `ephemeral: bool`.
 
 ---
 
@@ -129,18 +153,16 @@ Builder methods (each returns `self` for chaining):
 
 | Method | Source | Effect |
 |--------|--------|--------|
-| `add_field(name, value, inline=False)` | embed.py:60 | Appends a field. **Raises `EmptyEmbedError`** if `name` or `value` is empty/falsy. |
-| `set_footer(text=None, icon_url=None)` | embed.py:74 | Sets footer text/icon. |
-| `set_image(image_url)` | embed.py:90 | Sets the main image url. |
-| `set_thumbnail(thumbnail_url)` | embed.py:101 | Sets the thumbnail url. |
-| `set_author(name, url=None, icon_url=None)` | embed.py:112 | Sets the author block. |
+| `add_field(name, value, inline=False)` | embed.py:60 | Appends a field. `name`/`value` are `str()`-coerced; **raises `EmptyEmbedError`** if either is `None` or an empty string (`0`/`False` are accepted). |
+| `set_footer(text=None, icon_url=None)` | embed.py:79 | Sets footer text/icon. |
+| `set_image(image_url)` | embed.py:95 | Sets the main image url. |
+| `set_thumbnail(thumbnail_url)` | embed.py:106 | Sets the thumbnail url. |
+| `set_author(name, url=None, icon_url=None)` | embed.py:117 | Sets the author block (repeat calls update the name and keep other author keys). |
 
-`as_dict()` ([src/disunity/embed.py:126](src/disunity/embed.py:126)) returns the JSON. `callback`,
+`as_dict()` ([src/disunity/embed.py:133](src/disunity/embed.py:133)) returns the JSON. `callback`,
 `followup`, and `Message.edit_*` call this for you when you pass `Embed` objects.
 
-> Minor source quirks (don't rely on these properties for logic): the `image` property reads
-> `self.__json.get("url")` (wrong key — it should be `"image"`), and `EmptyEmbedError` is defined in
-> `embed.py`, not `errors.py`.
+> `EmptyEmbedError` is defined in `embed.py`, not `errors.py` (and is a plain `Exception`).
 
 ```python
 from disunity import Embed

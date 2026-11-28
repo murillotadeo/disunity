@@ -23,21 +23,21 @@ uses `ctx.followup` (ack). See the ack invariant in [index.md](index.md) and [go
 
 ## Reading options — `ctx.options`
 
-**Source:** [src/disunity/models/context.py:13](src/disunity/models/context.py:13)
+**Source:** [src/disunity/models/context.py:78](src/disunity/models/context.py:78)
 
-When the server routes a command it copies the interaction's option list into
-`received["data"]["injected"]`, and `Context.__init__` flattens that into a plain dict:
+`Context.__init__` flattens the interaction's (leaf) options into a plain dict. For sub commands and
+groups, only the sub command's own options are included. It works for commands **and autocomplete**:
 
 ```python
-self.options = {}
-for option in received["data"].get("injected", []):
-    self.options[option["name"]] = option["value"]
+self.options = {option["name"]: option.get("value") for option in leaf_options}
 ```
 
-So `ctx.options` is `{ option_name: option_value }`. Values are whatever Discord sent (string / int /
-bool / snowflake-as-string, depending on the option type). For resolved entities (users, channels,
-roles, attachments) you get the **id**; the full objects are in `ctx.resolved`
-([src/disunity/models/interaction.py:18](src/disunity/models/interaction.py:18)).
+- `ctx.options` is `{ option_name: option_value }`. Values are whatever Discord sent (string / int /
+  bool / snowflake-as-string). For resolved entities (users, channels, roles, attachments) you get the
+  **id**; full objects are in `ctx.resolved` ([interaction.py:70](src/disunity/models/interaction.py:70)).
+- `ctx.focused_option` — name of the option being typed (autocomplete only, else `None`).
+- `ctx.sub_command` / `ctx.sub_command_group` — chosen sub command / group names, or `None`.
+  `ctx.command_name` is always the base command name.
 
 ```python
 @package.Package.command("ban", True)     # acked
@@ -47,25 +47,19 @@ async def ban(self, ctx):
     await ctx.followup(f"Banned <@{user_id}> — {reason}")
 ```
 
-> There is **no** typed option-parsing layer. `ctx.options` gives raw values; resolve ids against
-> `ctx.resolved` yourself if you need objects.
+> There is **no** typed option-parsing layer; resolve ids against `ctx.resolved` yourself.
 
-## Command type caveat
+## Command types
 
-`Command.command_type` is hardcoded to `2` ([src/disunity/identifiers.py:152](src/disunity/identifiers.py:152)),
-and commands are cached under the key `"2"`. The router looks commands up under
-`str(received["type"])`, and the interaction type for application commands is also `2`. These two
-distinct meanings of "2" coincide, so **CHAT_INPUT slash commands work**. The framework does **not**
-distinguish USER (type 2) or MESSAGE (type 3) context-menu commands — treat it as slash-commands-only
-unless you verify otherwise. **UNVERIFIED** that context-menu commands route correctly.
+Commands are stored by name and matched by `data.name`; only CHAT_INPUT slash commands are clearly
+supported. USER/MESSAGE context-menu commands are **UNVERIFIED** (`Command.command_type` is a legacy
+attribute fixed at `2`, [identifiers.py:145](src/disunity/identifiers.py:145)).
 
 ## Autocomplete
 
 Declared with `@Package.autocomplete("command_name")`
-([src/disunity/package.py:135](src/disunity/package.py:135)). The handler must return a `list` of
-choice dicts. The autocomplete interaction has its own `Context`; the option the user is typing is in
-`ctx.options` / `ctx.raw` like any command. The router responds with type `8`
-(`APPLICATION_COMMAND_AUTOCOMPLETE_RESULT`).
+([src/disunity/package.py:125](src/disunity/package.py:125)). The handler returns a `list` of choice
+dicts (at most **25** are sent). The router responds with type `8`.
 
 ```python
 COLORS = ["blue", "red", "green"]
@@ -76,13 +70,13 @@ async def color(self, ctx):
 
 @package.Package.autocomplete("color")
 async def color_ac(self, ctx):
-    typed = ctx.options.get("name", "")
+    typed = ctx.options.get("name", "")      # ctx.focused_option == "name"
     return [{"name": c.title(), "value": c} for c in COLORS if c.startswith(typed)]
 ```
 
 Notes:
-- Autocomplete handlers are **never** acked/deferred and `global_after_interaction` is not invoked
-  for them.
-- Returning a non-list (or raising) yields an empty choice list.
-- A registered autocomplete for an unknown command name raises `AutocompleteNotFound` at request
-  time ([src/disunity/errors.py:16](src/disunity/errors.py:16)).
+- Autocomplete handlers are **never** acked/deferred; `global_check` and the other global hooks are
+  not invoked for them.
+- Returning a non-list yields an empty choice list. Exceptions go to `error_handler`.
+- An autocomplete for an unregistered command raises `AutocompleteNotFound`
+  ([src/disunity/errors.py:20](src/disunity/errors.py:20)).

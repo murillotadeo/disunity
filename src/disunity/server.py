@@ -1,19 +1,35 @@
+from __future__ import annotations
+
 import asyncio
 import importlib
 import json
+import logging
 import mimetypes
 import time
+from typing import Any
 
 import aiohttp
 import quart
-import requests
 from nacl.exceptions import BadSignatureError
 from nacl.signing import VerifyKey
-from quart.flask_patch.globals import request
-from quart.json import jsonify
+from quart import abort, jsonify, request
 
 from . import cache, errors, identifiers, utils
-from .models.context import Context
+from .models.context import Context, split_sub_command
+
+log = logging.getLogger(__name__)
+
+API_BASE = "https://discord.com/api/v10/"
+_DISCORD_API_PREFIXES = ("https://discord.com/api/", "https://discordapp.com/api/")
+
+IT = utils.InteractionTypes
+CB = utils.InteractionCallbackTypes
+EPHEMERAL = int(utils.MessageFlags.EPHEMERAL)
+
+TIMED_OUT_RESPONSE = {
+    "type": CB.CHANNEL_MESSAGE_WITH_SOURCE,
+    "data": {"content": "This component has timed out.", "flags": EPHEMERAL},
+}
 
 
 class DisunityServer(quart.Quart):
@@ -34,6 +50,16 @@ class DisunityServer(quart.Quart):
         to use any other part of the Discord API that is not interactions based.
     """
 
+    #: How many times a request that got rate limited (HTTP 429) is retried.
+    max_rate_limit_retries: int = 3
+    #: Longest ``retry_after`` (seconds) that is waited out instead of raising.
+    max_rate_limit_wait: float = 30.0
+    #: Total timeout for a single outgoing HTTP request, in seconds.
+    http_timeout: float = 60.0
+    #: Sent (ephemeral) to the user when a handler raised and ``error_handler``
+    #: swallowed the exception. ``None`` disables the message.
+    error_message: str | None = "Something went wrong. Please try again later."
+
     def __init__(
         self,
         public_key: str,
@@ -46,58 +72,131 @@ class DisunityServer(quart.Quart):
         self.config["CLIENT_SECRET"] = client_secret
         self.config["CLIENT_ID"] = client_id
         self.config["BOT_TOKEN"] = bot_token
-        self.config["CREDENTIALS_EXPIRE_IN"] = 0  # set on start up
+        self.config["CLIENT_CREDENTIALS_TOKEN"] = None
+        self.config["CREDENTIALS_EXPIRE_IN"] = 0  # set on first use
         self.__cache: cache.ApplicationCache = cache.ApplicationCache()
-        self.__packages = dict()
+        self.__packages: dict[str, Any] = {}
         self.__key = VerifyKey(bytes.fromhex(self.config["CLIENT_PUBLIC_KEY"]))
+        self.__http: aiohttp.ClientSession | None = None
+        self.__auth_lock: asyncio.Lock | None = None
+        self.__background_tasks: set[asyncio.Task] = set()
+
         self.add_url_rule(
             "/interactions", "interactions", self.interactions, methods=["POST"]
         )
+        self.after_serving(self.close_http_session)
+
+    # ------------------------------------------------------------------ registry
 
     @property
     def cache(self) -> cache.ApplicationCache:
         return self.__cache
-    
+
     def get_package(self, package_name):
         return self.__packages.get(package_name, None)
-    
+
     def get_package_names(self) -> list[str]:
         return list(self.__packages.keys())
 
+    def load_package(self, package_path):
+        package = importlib.import_module(package_path)
+        setup = package.setup
+        setup(self)
+
+    def register_package(self, package_class):
+        self.__packages[package_class.__class__.__name__] = package_class
+        for item in package_class.unpack():
+            self.__cache.add_item(item)
+
+    # ------------------------------------------------------------------ hooks
+
     def error_handler(self, exc: Exception):
+        """
+        Called with every exception raised by a handler or a global hook.
+
+        It is always called from inside the ``except`` block, so
+        ``traceback.format_exc()`` works. The default re-raises. Override it
+        (or assign a function to it) to report errors instead.
+        """
         raise exc
 
-    def verify(self, req):
-        signature, timestamp = (
-            req.headers["X-Signature-Ed25519"],
-            req.headers["X-Signature-Timestamp"],
-        )
-        body = req.data.decode("utf-8")
+    async def global_check(self, context: Context) -> bool | dict:
+        """Global check for all application commands, message components and modal submits.
 
-        try:
-            self.__key.verify((timestamp + body).encode(), bytes.fromhex(signature))
-        except BadSignatureError:
-            quart.abort(401, "Invalid request signature")
+        Args:
+            context (Context): Application command context.
 
-    def __generate_client_credentials(self):
-        response = requests.post(
-            "https://discord.com/api/" + "oauth2/token",
+        Returns:
+            bool | dict: The handler only runs if `True` is returned.
+                An interaction response dict (e.g. ``await ctx.callback(...)``)
+                is sent instead of running the handler. Anything else
+                acknowledges components silently; for commands Discord will
+                show "interaction failed".
+        """
+        return True
+
+    async def global_before_interaction(self, context: Context):
+        """Called before the execution of any application command, message components and modal submits.
+        This is called after global check is handled.
+
+        Args:
+            context (Context): Application command or message component context.
+        """
+
+    async def global_after_interaction(self, context: Context):
+        """Called after the execution of any application command, message components, and modal submits.
+
+        Runs in the background, also when the handler raised.
+
+        Args:
+            context (Context): Application command or message component context.
+        """
+
+    # ------------------------------------------------------------------ HTTP
+
+    async def _http_session(self) -> aiohttp.ClientSession:
+        session = self.__http
+        loop = asyncio.get_running_loop()
+        if session is None or session.closed or getattr(session, "_loop", loop) is not loop:
+            session = self.__http = aiohttp.ClientSession(
+                timeout=aiohttp.ClientTimeout(total=self.http_timeout)
+            )
+        return session
+
+    async def close_http_session(self):
+        """Close the shared HTTP session. Registered as an ``after_serving`` hook."""
+        if self.__http is not None and not self.__http.closed:
+            await self.__http.close()
+        self.__http = None
+
+    async def __generate_client_credentials(self):
+        session = await self._http_session()
+        async with session.post(
+            API_BASE + "oauth2/token",
             data={
                 "grant_type": "client_credentials",
                 "scope": "applications.commands.update",
             },
-            headers={"Content-Type": "application/x-www-form-urlencoded"},
-            auth=(self.config["CLIENT_ID"], self.config["CLIENT_SECRET"]),
-        )
-        response.raise_for_status()
-        data = response.json()
+            auth=aiohttp.BasicAuth(
+                str(self.config["CLIENT_ID"]), str(self.config["CLIENT_SECRET"])
+            ),
+        ) as response:
+            body = await response.read()
+            data = _decode_body(body)
+            if not 200 <= response.status < 300:
+                raise errors.HTTPRequestError(response.status, data)
 
         self.config["CLIENT_CREDENTIALS_TOKEN"] = data["access_token"]
         self.config["CREDENTIALS_EXPIRE_IN"] = time.time() + data["expires_in"] / 2
 
-    def auth(self):
+    async def auth(self) -> dict:
+        """Bearer client credentials headers, refreshed when they are about to expire."""
         if self.config["CREDENTIALS_EXPIRE_IN"] < time.time():
-            self.__generate_client_credentials()
+            if self.__auth_lock is None:
+                self.__auth_lock = asyncio.Lock()
+            async with self.__auth_lock:
+                if self.config["CREDENTIALS_EXPIRE_IN"] < time.time():
+                    await self.__generate_client_credentials()
         return {"Authorization": "Bearer " + self.config["CLIENT_CREDENTIALS_TOKEN"]}
 
     async def make_https_request(
@@ -105,12 +204,12 @@ class DisunityServer(quart.Quart):
         method: str,
         url: str,
         headers: None | dict = None,
-        payload: None | dict = None,
-        files: None | dict = None,
-        override_checks: bool = False,
+        payload: None | dict | list = None,
+        files: None | list[dict] = None,
     ):
         """
-        Performs a HTTP request using the given parameters
+        Performs a HTTP request using the given parameters.
+
         Parameters
         ----------
         method: str
@@ -119,258 +218,339 @@ class DisunityServer(quart.Quart):
             The url to make the request to. If performing a request to discord, do not include
             'https://discord.com/api/v10', it will be automatically added.
         headers: Optional[dict]
-            The headers to use for the request. If none are given, the application's Bearer
-            client credentials will be used.
+            The headers to use for the request. If none are given and the request
+            goes to the Discord API, the bot token (or the application's Bearer
+            client credentials when there is no bot token) is used. Requests to
+            other hosts get no authorization unless you pass it.
         payload: Optional[dict]
-            The payload to send to the url. Only applicable for POST, PUT, and PATCH requests.
+            The JSON payload to send. Only applicable for POST, PUT, and PATCH requests.
         files: Optional[list]
             A list of dictionaries with 'id', 'filename' and 'content'.
+
+        Returns
+        -------
+        The decoded JSON body, or None for empty responses (e.g. 204 No Content).
+
+        Raises
+        ------
+        errors.HTTPRequestError
+            The response status was not 2xx (after retrying rate limits).
+        errors.ResponseDecodeError
+            A 2xx response had a body that is not valid JSON.
         """
-        if not url.startswith("https://"):
-            url = "https://discord.com/api/v10/" + url
+        if not url.startswith(("https://", "http://")):
+            url = API_BASE + url.lstrip("/")
 
-        if headers is None and self.config["BOT_TOKEN"] is not None:
-            headers = {"Authorization": "Bot " + self.config["BOT_TOKEN"]}
-        elif headers is None:
-            headers = self.auth()
+        if headers is None:
+            headers = await self._default_headers(url)
 
-        if files:
-            data = aiohttp.FormData()
-            if payload:
-                data.add_field(
-                    "payload_json",
-                    json.dumps(payload),
-                    content_type="application/json",
-                )
-            for file in files:
-                content_type, _ = mimetypes.guess_type(file["filename"])
-                if content_type is None:
-                    content_type = "application/octet-stream"
-                data.add_field(
-                    f"files[{file['id']}]",
-                    file["content"],
-                    filename=file["filename"],
-                    content_type=content_type,
-                )
-            request_kwargs = {"data": data}
-        else:
-            request_kwargs = {"json": payload} if payload else {}
+        session = await self._http_session()
 
-        async with aiohttp.ClientSession() as session:
+        for attempt in range(self.max_rate_limit_retries + 1):
             async with session.request(
-                method, url, headers=headers, **request_kwargs
-            ) as maybe_response:
-                if override_checks:
-                    return maybe_response
+                method, url, headers=headers, **_request_body(payload, files)
+            ) as response:
+                status = response.status
+                body = await response.read()
+                retry_header = response.headers.get("Retry-After")
 
-                if not str(maybe_response.status).startswith("20"):
-                    raise errors.HTTPRequestError(
-                        maybe_response.status, await maybe_response.json()
+            data = _decode_body(body)
+
+            if status == 429 and attempt < self.max_rate_limit_retries:
+                wait = _retry_after(data, retry_header)
+                if wait is not None and wait <= self.max_rate_limit_wait:
+                    log.warning(
+                        "Rate limited on %s %s, retrying in %.2fs", method, url, wait
                     )
+                    await asyncio.sleep(wait)
+                    continue
 
-                if maybe_response.status != 204:  # No Content response
-                    try:
-                        return await maybe_response.json()
-                    except Exception as e:
-                        self.error_handler(e)
+            if not 200 <= status < 300:
+                raise errors.HTTPRequestError(status, data)
 
-    def load_package(self, package_path):
-        package = importlib.import_module(package_path)
-        setup = getattr(package, "setup")
+            if not body.strip():
+                return None
 
-        setup(self)
+            if isinstance(data, str):
+                raise errors.ResponseDecodeError(status, data)
 
-    def register_package(self, package_class):
-        self.__packages[package_class.__class__.__name__] = package_class
-        contents = package_class.unpack()
-        for item in contents:
-            self.__cache.add_item(item)
+            return data
 
-    async def global_check(self, context: Context) -> bool:
-        """Global check for all application commands, message components and modal submits.
+    async def _default_headers(self, url: str) -> dict:
+        if not url.startswith(_DISCORD_API_PREFIXES):
+            return {}
+        if self.config["BOT_TOKEN"] is not None:
+            return {"Authorization": "Bot " + self.config["BOT_TOKEN"]}
+        return await self.auth()
 
-        Args:
-            context (Context): Application command context.
+    # ------------------------------------------------------------------ interactions
 
-        Returns:
-            bool: Command is executed only if `True` is returned.
-                    `True` is returned by default.
-        """
-        return True
-    
-    async def global_before_interaction(self, context: Context):
-        """Called before the execution of any application command, message components and modal submits.
-        This is called after global check is handled.
+    async def verify(self, req) -> bytes:
+        """Verify the Ed25519 signature of an interaction request and return its body."""
+        signature = req.headers.get("X-Signature-Ed25519")
+        timestamp = req.headers.get("X-Signature-Timestamp")
+        body: bytes = await req.get_data(as_text=False)
 
-        Args:
-            context (Context): Application command or message component context.
-        """
-        pass
+        if not signature or not timestamp:
+            abort(401, "Missing request signature")
 
-    async def global_after_interaction(self, context: Context):
-        """Called after the execution of any application command, message components, and modal submits.
+        try:
+            self.__key.verify(timestamp.encode() + body, bytes.fromhex(signature))
+        except (BadSignatureError, ValueError):
+            abort(401, "Invalid request signature")
 
-        Args:
-            context (Context): Application command or message component context.
-        """
-        pass
-
+        return body
 
     async def interactions(self):
-        self.verify(request)
-        received = request.json
+        body = await self.verify(request)
+        try:
+            received = json.loads(body)
+        except ValueError:
+            abort(400, "Invalid JSON body")
+        if not isinstance(received, dict):
+            abort(400, "Invalid interaction payload")
+        return jsonify(await self.dispatch(received))
 
-        if received["type"] == utils.InteractionTypes.PING:
-            return jsonify({"type": utils.InteractionCallbackTypes.PONG})
+    async def dispatch(self, received: dict) -> Any:
+        """Route a verified interaction payload and return the response body."""
+        interaction_type = received.get("type")
 
-        elif received["type"] == utils.InteractionTypes.APPLICATION_COMMAND:
-            command = self.__cache.commands[str(received["type"])].get(
-                received["data"]["name"], None
+        if interaction_type == IT.PING:
+            return {"type": CB.PONG}
+
+        if interaction_type == IT.APPLICATION_COMMAND_AUTOCOMPLETE:
+            return await self._dispatch_autocomplete(received)
+
+        if interaction_type == IT.APPLICATION_COMMAND:
+            handler = self._resolve_command(received.get("data") or {})
+        elif interaction_type in (IT.MESSAGE_COMPONENT, IT.MODAL_SUBMIT):
+            custom_id = str((received.get("data") or {}).get("custom_id", ""))
+            name, _ = utils.parse_custom_id(custom_id)
+            handler = self.__cache.components.get(name)
+            if handler is None:
+                raise errors.ComponentNotFound(name)
+        else:
+            abort(400, "Unsupported interaction type")
+
+        ctx = Context(self, received)
+
+        check = await self.global_check(ctx)
+        if check != True:  # noqa: E712 - truthy non-bool values must not pass
+            if isinstance(check, dict) and "type" in check:
+                return check
+            return self._silent_response(received)
+
+        await self.global_before_interaction(ctx)
+
+        if isinstance(handler, identifiers.Component) and handler.is_expired(ctx):
+            ctx.acked = True
+            self._spawn(self._after_interaction(ctx))
+            return TIMED_OUT_RESPONSE
+
+        if handler.ack:
+            ctx.acked = True
+            ctx.deferred_at = time.time()
+            self._warn_if_late(ctx, "deferred response")
+            self._spawn(self._run_deferred(handler, ctx))
+            return self._deferred_response(received, handler.ephemeral)
+
+        response, exc = await self._invoke(handler, ctx)
+        self._warn_if_late(ctx, "response")
+        self._spawn(self._after_interaction(ctx))
+        if exc is not None:
+            return self._error_response()
+        if not isinstance(response, dict):
+            log.warning(
+                "Handler %r returned %r instead of an interaction response; "
+                "return the result of ctx.callback()/ctx.modal_response() or use requires_ack=True",
+                getattr(handler, "name", handler),
+                type(response).__name__,
             )
-            if command is None:
-                raise errors.CommandNotFound(received["data"]["name"])
+        return response
 
-            coroutine: identifiers.Command | identifiers.SubCommand | None = None
-            match received["data"]:
-                case {
-                    "options": [{"name": name, "options": options, "type": 2}]
-                }:  # Sub command group
-                    if not isinstance(command, identifiers.CacheableSubCommand):
-                        raise errors.InvalidMethodUse(
-                            "Commands with sub commands must be registered using the Package.sub decorator"
-                        )
+    def _resolve_command(self, data: dict):
+        name = data.get("name")
+        command = self.__cache.commands.get(str(name))
+        if command is None:
+            raise errors.CommandNotFound(name)
 
-                    coroutine = command.map[str(name)].get(options[0]["name"], None)
-                    received["data"]["injected"] = options[0]["options"]
+        group, sub, _ = split_sub_command(data.get("options"))
 
-                case {
-                    "options": [{"name": name, "options": options, "type": 1}]
-                }:  # Sub command
-                    if not isinstance(command, identifiers.CacheableSubCommand):
-                        raise errors.InvalidMethodUse(
-                            "Sub commands must be registered using the Package.sub decorator"
-                        )
+        if isinstance(command, identifiers.CacheableSubCommand):
+            handler = command.get(sub, group) if sub is not None else None
+            if handler is None:
+                full = " ".join(str(p) for p in (name, group, sub) if p is not None)
+                raise errors.CommandNotFound(full)
+            return handler
 
-                    coroutine = command.map["sub_commands"].get(name, None)
-                    received["data"]["injected"] = options
+        if sub is not None:
+            raise errors.InvalidMethodUse(
+                "Commands with sub commands must be registered using the Package.sub decorator"
+            )
+        return command
 
-                case {"options": options}:  # command with options
-                    coroutine = command
-                    received["data"]["injected"] = options
+    async def _dispatch_autocomplete(self, received: dict) -> dict:
+        ctx = Context(self, received)
+        autocomplete = self.__cache.autocompletes.get(str(ctx.command_name))
+        if autocomplete is None:
+            raise errors.AutocompleteNotFound(ctx.command_name)
 
-                case _:  # default to regular
-                    coroutine = command
-                    received["data"]["injected"] = []
+        choices, _ = await self._invoke(autocomplete, ctx)
+        if not isinstance(choices, list):
+            choices = []
+        return {
+            "type": CB.APPLICATION_COMMAND_AUTOCOMPLETE_RESULT,
+            "data": {"choices": choices[:25]},
+        }
 
-            ctx: Context = Context(self, received)
-            if coroutine is None:
-                raise errors.CommandNotFound(ctx.command_name)
-            
-            check = await self.global_check(ctx)
-            if check != True:
-                if isinstance(check, dict) and "type" in check:
-                    return jsonify(check)
-                else:
-                    return jsonify({"type": utils.InteractionCallbackTypes.PONG})
-            
-            await self.global_before_interaction(ctx)
+    #: Warn when the initial response is ready this many seconds after Discord
+    #: created the interaction (Discord's hard limit is 3 seconds).
+    late_response_warning: float = 2.5
 
-            if coroutine.ack:
-                response = {
-                    "type": utils.InteractionCallbackTypes.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE
-                }
-                if coroutine.ephemeral:
-                    response["data"]["flags"] = 64
-
-                async def combined_task(ctx):
-                    await coroutine(ctx)
-                    await self.global_after_interaction(ctx)
-
-                asyncio.create_task(combined_task(ctx))
-                ctx.acked = True
-                return jsonify(response)
-
-            response = await coroutine(ctx)
-            asyncio.create_task(self.global_after_interaction(ctx))
-            return jsonify(response)
-
-        elif received["type"] == utils.InteractionTypes.MESSAGE_COMPONENT:
-            context: Context = Context(self, received)
-            component: identifiers.Component = self.__cache.components.get(
-                str(context.custom_id).split("-")[0], None
+    def _warn_if_late(self, ctx: Context, what: str):
+        age = time.time() - ctx.created_at
+        if age > self.late_response_warning:
+            log.warning(
+                "Initial %s for interaction %s (%s) is ready %.2fs after Discord created it; "
+                "Discord drops interactions not answered within 3s. %s",
+                what,
+                ctx.id,
+                ctx.command_name or ctx.custom_id,
+                age,
+                ctx.timing_summary(),
             )
 
-            if component is None:
-                raise errors.ComponentNotFound(context.custom_id.split("-")[0])
-
-            check = await self.global_check(context)
-            if check != True:
-                if isinstance(check, dict) and "type" in check:
-                    return jsonify(check)
-                else:
-                    return jsonify({"type": utils.InteractionCallbackTypes.PONG})
-            
-            await self.global_before_interaction(context)
-
-            if component.ack:
-                response = {
-                    "type": utils.InteractionCallbackTypes.DEFERRED_UPDATE_MESSAGE
-                }
-                if component.ephemeral:
-                    response = {
-                        "type": utils.InteractionCallbackTypes.DEFERRED_UPDATE_MESSAGE,
-                        "data": {"flags": 64},
-                    }
-
-                context.acked = True
-                async def combined_task(context):
-                    await component(context)
-                    await self.global_after_interaction(context)
-
-                asyncio.create_task(combined_task(context))
-                return jsonify(response)
-
-            maybe_response = await component(context)
-            asyncio.create_task(self.global_after_interaction(context))
-            return jsonify(maybe_response)
-
-        elif (
-            received["type"] == utils.InteractionTypes.APPLICATION_COMMAND_AUTOCOMPLETE
+    @staticmethod
+    def _deferred_response(received: dict, ephemeral: bool) -> dict:
+        interaction_type = received.get("type")
+        if interaction_type == IT.MESSAGE_COMPONENT or (
+            interaction_type == IT.MODAL_SUBMIT and received.get("message")
         ):
-            context: Context = Context(self, received)
+            # Acknowledge without a loading state; the handler edits the
+            # message or sends followups. The flag is ignored by Discord here,
+            # followups decide their own visibility.
+            response: dict = {"type": CB.DEFERRED_UPDATE_MESSAGE}
+        else:
+            response = {"type": CB.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE}
+        if ephemeral:
+            response["data"] = {"flags": EPHEMERAL}
+        return response
 
-            autocomplete: identifiers.Autocomplete = self.__cache.autocompletes.get(
-                str(context.command_name), None
+    @staticmethod
+    def _silent_response(received: dict) -> dict:
+        interaction_type = received.get("type")
+        if interaction_type == IT.MESSAGE_COMPONENT or (
+            interaction_type == IT.MODAL_SUBMIT and received.get("message")
+        ):
+            return {"type": CB.DEFERRED_UPDATE_MESSAGE}
+        # Commands have no silent acknowledgement; Discord shows the
+        # interaction as failed. Kept for compatibility.
+        return {"type": CB.PONG}
+
+    async def _invoke(self, handler, ctx: Context) -> tuple[Any, Exception | None]:
+        """
+        Run a handler. Returns ``(result, exception)``; ``exception`` is set when
+        the handler raised and ``error_handler`` swallowed it (result is then
+        None). If ``error_handler`` re-raises, so does this.
+        """
+        try:
+            return await handler(ctx), None
+        except Exception as exc:  # pylint: disable=broad-except
+            self.error_handler(exc)
+            return None, exc
+
+    def _error_response(self) -> dict | None:
+        if self.error_message is None:
+            return None
+        return {
+            "type": CB.CHANNEL_MESSAGE_WITH_SOURCE,
+            "data": {"content": self.error_message, "flags": EPHEMERAL},
+        }
+
+    async def _run_deferred(self, handler, ctx: Context):
+        try:
+            _, exc = await self._invoke(handler, ctx)
+            if (
+                exc is not None
+                and self.error_message is not None
+                and not _is_dead_token_error(exc)
+            ):
+                try:
+                    await ctx.followup(self.error_message, ephemeral=True)
+                except Exception:  # pylint: disable=broad-except
+                    log.exception(
+                        "Could not send the error message for interaction %s", ctx.id
+                    )
+        finally:
+            await self._after_interaction(ctx)
+
+    async def _after_interaction(self, ctx: Context):
+        try:
+            await self.global_after_interaction(ctx)
+        except Exception as exc:  # pylint: disable=broad-except
+            self.error_handler(exc)
+
+    def _spawn(self, coro) -> asyncio.Task:
+        """Run a coroutine in the background, keeping a reference so it isn't garbage collected."""
+        task = asyncio.get_running_loop().create_task(coro)
+        self.__background_tasks.add(task)
+        task.add_done_callback(self._task_done)
+        return task
+
+    def _task_done(self, task: asyncio.Task):
+        self.__background_tasks.discard(task)
+        if not task.cancelled() and task.exception() is not None:
+            log.error("Unhandled exception in background interaction task", exc_info=task.exception())
+
+
+def _is_dead_token_error(exc: Exception) -> bool:
+    """True when the interaction token is unusable, so no followup can be sent."""
+    from .models.message import ExpiredInteractionError
+
+    if isinstance(exc, ExpiredInteractionError):
+        return True
+    return isinstance(exc, errors.HTTPRequestError) and exc.code in (10015, 50027)
+
+
+def _request_body(payload, files) -> dict:
+    """aiohttp keyword arguments for the body. Built per attempt: FormData can't be reused."""
+    if files:
+        data = aiohttp.FormData()
+        if payload:
+            data.add_field(
+                "payload_json", json.dumps(payload), content_type="application/json"
             )
-
-            if autocomplete is None:
-                raise errors.AutocompleteNotFound(context.command_name)
-
-            maybe_choices = await autocomplete(context)
-            response = {
-                "type": utils.InteractionCallbackTypes.APPLICATION_COMMAND_AUTOCOMPLETE_RESULT,
-                "data": {"choices": maybe_choices or []},
-            }
-            return jsonify(response)
-
-        elif received["type"] == utils.InteractionTypes.MODAL_SUBMIT:
-            context: Context = Context(self, received)
-            component: identifiers.Component = self.__cache.components.get(
-                str(context.custom_id).split("-")[0], None
+        for file in files:
+            content_type, _ = mimetypes.guess_type(file["filename"])
+            data.add_field(
+                f"files[{file['id']}]",
+                file["content"],
+                filename=file["filename"],
+                content_type=content_type or "application/octet-stream",
             )
+        return {"data": data}
+    return {"json": payload} if payload else {}
 
-            if component is None:
-                raise errors.ComponentNotFound(context.custom_id.split("-")[0])
 
-            check = await self.global_check(context)
-            if check != True:
-                if isinstance(check, dict) and "type" in check:
-                    return jsonify(check)
-                else:
-                    return jsonify({"type": utils.InteractionCallbackTypes.PONG})
-            
-            await self.global_before_interaction(context)
+def _decode_body(body: bytes) -> Any:
+    """JSON-decoded body, or the text when it isn't JSON (None when empty)."""
+    if not body.strip():
+        return None
+    try:
+        return json.loads(body)
+    except ValueError:
+        return body.decode("utf-8", errors="replace")
 
-            maybe_response = await component(context)
-            asyncio.create_task(self.global_after_interaction(context))
-            return jsonify(maybe_response)
+
+def _retry_after(data: Any, header: str | None) -> float | None:
+    if isinstance(data, dict):
+        try:
+            return max(0.0, float(data["retry_after"]))
+        except (KeyError, TypeError, ValueError):
+            pass
+    if header is not None:
+        try:
+            return max(0.0, float(header))
+        except ValueError:
+            pass
+    return None

@@ -58,7 +58,12 @@ class Embed:
         return self.__json.get("fields", None)
 
     def add_field(self, name: str, value: str, inline: bool = False) -> Embed:
-        if not bool(name) or not bool(value):
+        if name is None or value is None:
+            raise EmptyEmbedError("Embed field cannot contain an empty value")
+
+        name = str(name)
+        value = str(value)
+        if name == "" or value == "":
             raise EmptyEmbedError("Embed field cannot contain an empty value")
 
         if "fields" not in self.__json:
@@ -113,7 +118,9 @@ class Embed:
         self, name: str, url: None | str = None, icon_url: None | str = None
     ) -> Embed:
         if "author" not in self.__json:
-            self.__json["author"] = {"name": str(name)}
+            self.__json["author"] = {}
+
+        self.__json["author"]["name"] = str(name)
 
         if url is not None:
             self.__json["author"]["url"] = str(url)

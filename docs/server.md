@@ -180,7 +180,7 @@ happens. If yours swallows the error, the user gets the **fallback message** (be
 did **not** re-raise. Then, if `error_message` is not `None`:
 - **Non-ack commands / components / modal submits:** the response is
   `{"type": 4, "data": {"content": error_message, "flags": 64}}` (ephemeral).
-- **Acked handlers:** `await ctx.followup(error_message, ephemeral=True)` is sent after the handler.
+- **Acked handlers:** `await ctx.followup(error_message, ephemeral=True)` is sent after the handler. It is skipped when the exception means the token is dead (`ExpiredInteractionError`, or `HTTPRequestError` with code 10015/50027), since that followup would fail too.
   If that followup itself fails it is logged with `log.exception` ("Could not send the error message
   ...") and `error_handler` is **not** called again. `global_after_interaction` still runs afterwards.
 - **Autocomplete:** unchanged (empty choices).

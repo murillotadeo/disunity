@@ -110,6 +110,13 @@ class Interaction:
                 return comp.get("value", default)
         return default
 
+    def modal_select_values(self, custom_id: str) -> list[str]:
+        """Selected values of the modal select with the given custom_id, [] when missing."""
+        for comp in self.modal_values or []:
+            if comp.get("custom_id") == custom_id:
+                return list(comp.get("values") or [])
+        return []
+
     def check_user(self) -> bool:
         """
         For components, checks if the component user and

@@ -1,3 +1,5 @@
+import logging
+
 from .identifiers import (
     Autocomplete,
     CacheableSubCommand,
@@ -6,36 +8,51 @@ from .identifiers import (
     TopLevelSubCommand,
 )
 
+log = logging.getLogger(__name__)
+
 
 class ApplicationCache:
+    """Registry of every handler, keyed by the name Discord sends us."""
+
     def __init__(self):
-        self.commands = dict()
-        self.components = dict()
-        self.autocompletes = dict()
+        self.commands: dict[str, Command | CacheableSubCommand] = {}
+        self.components: dict[str, Component] = {}
+        self.autocompletes: dict[str, Autocomplete] = {}
 
     def add_item(
         self, incoming: TopLevelSubCommand | Command | Component | Autocomplete
     ):
         if isinstance(incoming, TopLevelSubCommand):
-            if "2" not in self.commands:
-                self.commands["2"] = {}  # Sub commands will always by type 2
-
-            if incoming.name in self.commands["2"]:
-                self.commands["2"][str(incoming.name)].add(incoming)
-            else:
-                cacheable = CacheableSubCommand(str(incoming.name)).add(incoming)
-                self.commands["2"][str(incoming.name)] = cacheable
+            name = str(incoming.name)
+            existing = self.commands.get(name)
+            if isinstance(existing, Command):
+                log.warning(
+                    "Sub commands of %r replace the plain command with the same name", name
+                )
+                existing = None
+            if existing is None:
+                existing = self.commands[name] = CacheableSubCommand(name)
+            existing.add(incoming)
 
         elif isinstance(incoming, Command):
-            if str(incoming.command_type) not in self.commands:
-                self.commands[str(incoming.command_type)] = {}
-            self.commands[str(incoming.command_type)][incoming.name] = incoming
+            name = str(incoming.name)
+            if name in self.commands:
+                log.warning("Command %r is registered more than once; the last one wins", name)
+            self.commands[name] = incoming
 
         elif isinstance(incoming, Component):
-            self.components[str(incoming.name)] = incoming
+            name = str(incoming.name)
+            if name in self.components:
+                log.warning("Component %r is registered more than once; the last one wins", name)
+            self.components[name] = incoming
 
         elif isinstance(incoming, Autocomplete):
-            self.autocompletes[str(incoming.command_name)] = incoming
+            name = str(incoming.command_name)
+            if name in self.autocompletes:
+                log.warning(
+                    "Autocomplete for %r is registered more than once; the last one wins", name
+                )
+            self.autocompletes[name] = incoming
 
         else:
-            raise TypeError
+            raise TypeError(f"Cannot cache object of type {type(incoming).__name__}")

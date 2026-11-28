@@ -2,7 +2,36 @@ from __future__ import annotations
 
 import inspect
 
-from .identifiers import Autocomplete, Command, Component, SubOption, TopLevelSubCommand
+from .identifiers import (
+    Autocomplete,
+    Command,
+    Component,
+    SubOption,
+    TopLevelSubCommand,
+)
+
+__all__ = ["Package", "SubOption"]
+
+_KINDS = ("__command__", "__component__", "__subcommand__", "__autocomplete__")
+
+
+def _mark(kind: str, data: tuple, label: str):
+    """Build a decorator that tags a coroutine as a handler of the given kind."""
+
+    def decorator(coroutine):
+        actual = coroutine
+        if isinstance(actual, staticmethod):
+            actual = actual.__func__
+
+        if not inspect.iscoroutinefunction(actual):
+            raise TypeError(f"{label} methods must be coroutine")
+
+        for k in _KINDS:
+            setattr(actual, k, k == kind)
+        actual.__data__ = data
+        return actual
+
+    return decorator
 
 
 class Package:
@@ -28,25 +57,7 @@ class Package:
             Only applicable if requires_ack is True. Acks the command
             using an ephemeral response. Default to False.
         """
-
-        def decorator(coroutine):
-            actual = coroutine
-
-            if isinstance(actual, staticmethod):
-                actual = actual.__func__
-
-            if not inspect.iscoroutinefunction(actual):
-                raise TypeError("Command methods must be coroutine")
-
-            actual.__command__ = True
-            actual.__component__ = False
-            actual.__subcommand__ = False
-            actual.__autocomplete__ = False
-            actual.__data__ = (name, requires_ack, requires_ephemeral)
-
-            return actual
-
-        return decorator
+        return _mark("__command__", (name, requires_ack, requires_ephemeral), "Command")
 
     @classmethod
     def component(
@@ -56,15 +67,16 @@ class Package:
         requires_ephemeral: bool = False,
         timeout: float = 0.0,
     ):
-        """ "
-        Declares a component object within the application
+        """
+        Declares a component (button, select menu or modal) handler.
 
         Parameters
         ----------
         name : str
-            The name of the component. Will be gathered in the format
-            component_name-<unique tag for this component, preferably
-            the interaction id>.
+            The name of the component. The custom_id is matched on the part
+            before the first "-", so use the format
+            component_name-<anything, e.g. the interaction id>.
+            The name itself must not contain "-".
         requires_ack : bool
             Does the interaction need to be acked before the first response
             Default to False.
@@ -72,27 +84,19 @@ class Package:
             Only applicable if requires_ack is True. Acks the interaction
             using an ephemeral response.
         timeout : float
-            The component timeout. Default to 0.0.
+            Seconds after the creation of the component's message after which
+            the component stops working and replies "This component has timed
+            out." 0 (default) means it never times out.
         """
-
-        def decorator(coroutine):
-            actual = coroutine
-
-            if isinstance(actual, staticmethod):
-                actual = actual.__func__
-
-            if not inspect.iscoroutinefunction(actual):
-                raise TypeError("Component methods must be coroutine")
-
-            actual.__command__ = False
-            actual.__component__ = True
-            actual.__subcommand__ = False
-            actual.__autocomplete__ = False
-            actual.__data__ = (name, requires_ack, requires_ephemeral, timeout)
-
-            return actual
-
-        return decorator
+        if "-" in name:
+            raise ValueError(
+                f"Component name {name!r} must not contain '-', it is the custom_id separator"
+            )
+        return _mark(
+            "__component__",
+            (name, requires_ack, requires_ephemeral, timeout),
+            "Component",
+        )
 
     @classmethod
     def sub(
@@ -113,31 +117,16 @@ class Package:
         group : str | None
             The group that the sub commands belong to. Defaults to None.
         """
-
-        def decorator(coroutine):
-            actual = coroutine
-            if isinstance(actual, staticmethod):
-                actual = actual.__func__
-
-            if not inspect.iscoroutinefunction(actual):
-                raise TypeError("Sub command methods must be coroutine")
-
-            actual.__command__ = False
-            actual.__component__ = False
-            actual.__subcommand__ = True
-            actual.__autocomplete__ = False
-            actual.__data__ = (name, sub_commands, group)
-
-            return actual
-
-        return decorator
+        return _mark("__subcommand__", (name, sub_commands, group), "Sub command")
 
     @classmethod
     def autocomplete(cls, command_name: str):
         """
         Declares a autocomplete function for a command
 
-        Should return a list of option choices
+        Should return a list of option choices (at most 25 are sent).
+        The current option values are available in ``ctx.options`` and the
+        name of the option being typed in ``ctx.focused_option``.
 
         Parameters
         ----------
@@ -147,59 +136,29 @@ class Package:
         Example
         -------
         @Package.autocomplete("command")
-
         async def command_autocomplete(self, ctx: Context):
-            return [
-                {
-                    "name": "Blue",
-                    "value": "blue"
-                }
-            ]
+            return [{"name": "Blue", "value": "blue"}]
         """
-
-        def decorator(coroutine):
-            actual = coroutine
-
-            if isinstance(actual, staticmethod):
-                actual = actual.__func__
-
-            if not inspect.iscoroutinefunction(actual):
-                raise TypeError("Autocomplete methods must be coroutine")
-
-            actual.__command__ = False
-            actual.__component__ = False
-            actual.__subcommand__ = False
-            actual.__autocomplete__ = True
-            actual.__data__ = (command_name,)
-
-            return actual
-
-        return decorator
+        return _mark("__autocomplete__", (command_name,), "Autocomplete")
 
     def unpack(self):
         to_return = []
 
-        for meth in [
-            attr[1]
-            for attr in inspect.getmembers(self, inspect.iscoroutinefunction)
-            if not attr[0].startswith("__") and not attr[0].endswith("__")
-        ]:
-            try:
-                d = meth.__data__
-
-                if meth.__command__:
-                    to_return.append(Command(d[0], meth, d[1], d[2]))
-
-                elif meth.__component__:
-                    to_return.append(Component(d[0], meth, d[1], d[2], d[3]))
-
-                elif meth.__subcommand__:
-                    to_return.append(TopLevelSubCommand(d[0], meth, d[1], d[2]))
-
-                elif meth.__autocomplete__:
-                    to_return.append(Autocomplete(d[0], meth))
-
-            except AttributeError:
+        for attr_name, meth in inspect.getmembers(self, inspect.iscoroutinefunction):
+            if attr_name.startswith("__") and attr_name.endswith("__"):
                 continue
+
+            d = getattr(meth, "__data__", None)
+            if d is None:
+                continue
+
+            if getattr(meth, "__command__", False):
+                to_return.append(Command(d[0], meth, d[1], d[2]))
+            elif getattr(meth, "__component__", False):
+                to_return.append(Component(d[0], meth, d[1], d[2], d[3]))
+            elif getattr(meth, "__subcommand__", False):
+                to_return.append(TopLevelSubCommand(d[0], meth, d[1], d[2]))
+            elif getattr(meth, "__autocomplete__", False):
+                to_return.append(Autocomplete(d[0], meth))
 
         return to_return

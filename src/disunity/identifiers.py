@@ -1,5 +1,9 @@
+from __future__ import annotations
+
 from datetime import datetime, timezone
-from typing import Callable
+from typing import Any, Awaitable, Callable
+
+Handler = Callable[..., Awaitable[Any]]
 
 
 class SubOption:
@@ -14,7 +18,7 @@ class SubOption:
         Does the command need to be acked (response using followup). Default
         to False
     requires_ephemeral : bool
-        Only required if requires_ack is true. Sets the initial ack message
+        Only applicable if requires_ack is true. Sets the initial ack message
         to show ephemerally so following responses can be ephemeral.
     """
 
@@ -26,153 +30,134 @@ class SubOption:
         self.ephemeral: bool = requires_ephemeral
 
 
-class SubCommand(SubOption):
+class _Invokable:
+    """A registered handler. Calling it runs the user's coroutine."""
+
+    coroutine: Handler
+
+    async def __call__(self, context):
+        return await self.coroutine(context)
+
+
+class SubCommand(SubOption, _Invokable):
     def __init__(
         self,
         name: str,
-        coroutine: Callable,
+        coroutine: Handler,
         requires_ack: bool = False,
         requires_ephemeral: bool = False,
     ):
         super().__init__(name, requires_ack, requires_ephemeral)
-        self.name: str = name
-        self.coroutine: Callable = coroutine
-
-    async def __call__(self, context):
-        try:
-            response = await self.coroutine(context)
-            if isinstance(response, dict):
-                return response
-        except Exception as e:
-            context._app.error_handler(e)
+        self.coroutine: Handler = coroutine
 
 
 class TopLevelSubCommand:
     def __init__(
         self,
         name: str,
-        coroutine: Callable,
-        sub_commands: list[str] | list[SubCommand] | SubCommand | str = [],
+        coroutine: Handler,
+        sub_commands: list[str | SubOption] | str | SubOption | None = None,
         group: str | None = None,
     ):
         self.name: str = name
-        self.coroutine: Callable = coroutine
-        self.sub_commands = []
-        self.group = group
+        self.coroutine: Handler = coroutine
+        self.group: str | None = group
+        self.sub_commands: list[SubCommand] = []
 
-        if isinstance(sub_commands, str):
-            self.sub_commands.append(
-                SubCommand(sub_commands, self.coroutine, False, False)
-            )
-        elif isinstance(sub_commands, list):
-            for sub in sub_commands:
-                if isinstance(sub, str):
-                    self.sub_commands.append(
-                        SubCommand(sub, self.coroutine, False, False)
-                    )
-                elif isinstance(sub, SubOption):
-                    self.sub_commands.append(
-                        SubCommand(sub.name, self.coroutine, sub.ack, sub.ephemeral)
-                    )
-        elif isinstance(sub_commands, SubOption):
-            self.sub_commands.append(
-                SubCommand(
-                    sub_commands.name,
-                    self.coroutine,
-                    sub_commands.ack,
-                    sub_commands.ephemeral,
+        if sub_commands is None:
+            sub_commands = []
+        elif not isinstance(sub_commands, list):
+            sub_commands = [sub_commands]
+
+        for sub in sub_commands:
+            if isinstance(sub, str):
+                self.sub_commands.append(SubCommand(sub, coroutine))
+            elif isinstance(sub, SubOption):
+                self.sub_commands.append(
+                    SubCommand(sub.name, coroutine, sub.ack, sub.ephemeral)
                 )
-            )
+            else:
+                raise TypeError(
+                    f"Sub command options must be str or SubOption, not {type(sub).__name__}"
+                )
 
 
 class CacheableSubCommand:
+    """All sub commands (and sub command groups) of one top level command."""
+
     def __init__(self, name: str):
         self.name: str = name
-        self.map = {"sub_commands": {}}
+        self.map: dict[str, dict[str, SubCommand]] = {"sub_commands": {}}
 
-    def add(self, incoming: TopLevelSubCommand):
-        if incoming.group is not None:
-            self.map[str(incoming.group)] = {}
-            for sub in incoming.sub_commands:
-                self.map[str(incoming.group)][str(sub.name)] = sub
-        else:
-            for sub in incoming.sub_commands:
-                self.map["sub_commands"][str(sub.name)] = sub
-
+    def add(self, incoming: TopLevelSubCommand) -> CacheableSubCommand:
+        key = "sub_commands" if incoming.group is None else str(incoming.group)
+        bucket = self.map.setdefault(key, {})
+        for sub in incoming.sub_commands:
+            bucket[str(sub.name)] = sub
         return self
 
+    def get(self, sub_command: str, group: str | None = None) -> SubCommand | None:
+        key = "sub_commands" if group is None else str(group)
+        return self.map.get(key, {}).get(str(sub_command))
 
-class Component:
+
+class Component(_Invokable):
     def __init__(
         self,
         name: str,
-        coroutine: Callable,
+        coroutine: Handler,
         requires_ack: bool = False,
         requires_ephemeral: bool = False,
         timeout: float = 0.0,
     ):
         self.name: str = name
-        self.coroutine: Callable = coroutine
+        self.coroutine: Handler = coroutine
         self.ack: bool = requires_ack
         self.ephemeral: bool = requires_ephemeral
-        self.timeout: float | None = None if timeout <= 0.0 else timeout
+        self.timeout: float | None = None if not timeout or timeout <= 0 else float(timeout)
 
-    async def __call__(self, context):
-        if isinstance(self.timeout, float):
-            if (
-                datetime.now(timezone.utc)
-                - datetime.fromisoformat(context.raw["message"]["timestamp"])
-            ).total_seconds() > self.timeout:
-                if not self.ack:
-                    return {
-                        "type": 4,
-                        "data": {
-                            "content": "This component has timed out.",
-                            "flags": 64,
-                        },
-                    }
+    def is_expired(self, context) -> bool:
+        """
+        True when the component's message is older than ``timeout`` seconds.
+
+        The age is measured from the creation time of the message the component
+        is attached to. Interactions without a message (e.g. a modal opened from
+        a slash command) never expire.
+        """
+        if self.timeout is None:
+            return False
+
+        message = context.raw.get("message") or {}
+        timestamp = message.get("timestamp")
+        if not timestamp:
+            return False
 
         try:
-            response = await self.coroutine(context)
-            if isinstance(response, dict):
-                return response
-        except Exception as e:
-            context._app.error_handler(e)
+            created = datetime.fromisoformat(timestamp)
+        except ValueError:
+            return False
+        if created.tzinfo is None:
+            created = created.replace(tzinfo=timezone.utc)
+
+        return (datetime.now(timezone.utc) - created).total_seconds() > self.timeout
 
 
-class Command:
+class Command(_Invokable):
     def __init__(
         self,
         name: str,
-        coroutine: Callable,
+        coroutine: Handler,
         requires_ack: bool = False,
         requires_ephemeral: bool = False,
     ):
         self.name: str = name
-        self.command_type: int = 2
-        self.coroutine: Callable = coroutine
+        self.command_type: int = 2  # legacy attribute, kept for compatibility
+        self.coroutine: Handler = coroutine
         self.ack: bool = requires_ack
         self.ephemeral: bool = requires_ephemeral
 
-    async def __call__(self, context):
-        try:
-            response = await self.coroutine(context)
-            if isinstance(response, dict):
-                return response
-        except Exception as e:
-            context._app.error_handler(e)
 
-
-class Autocomplete:
-    def __init__(self, command_name: str, coroutine: Callable):
+class Autocomplete(_Invokable):
+    def __init__(self, command_name: str, coroutine: Handler):
         self.command_name: str = command_name
-        self.coroutine: Callable = coroutine
-
-    async def __call__(self, context):
-        try:
-            response = await self.coroutine(context)
-            if isinstance(response, list):
-                return response
-            return []
-        except Exception as e:
-            context._app.error_handler(e)
+        self.coroutine: Handler = coroutine

@@ -1,12 +1,12 @@
 # disunity — Agent Reference
 
 > **Audience:** an AI coding agent grounding edits in a project that uses `disunity`.
-> Every entry is sourced from the repo source at version 0.2.0. Anything not verifiable
+> Every entry is sourced from the repo source at version 0.3.0. Anything not verifiable
 > from source is marked **UNVERIFIED**.
 
 ## Version
 
-- **Version:** `0.2.0` — `disunity.__version__` ([src/disunity/__init__.py:1](src/disunity/__init__.py:1)).
+- **Version:** `0.3.0` — `disunity.__version__` ([src/disunity/__init__.py:1](src/disunity/__init__.py:1)).
   `pyproject.toml` reads it dynamically (`version = { attr = "disunity.__version__" }`);
   `disunity.utils.__version__` re-exports it ([src/disunity/utils.py:3](src/disunity/utils.py:3)).
 - **Python:** requires `>=3.10`.
@@ -32,12 +32,12 @@ respond (`ctx.callback`, `ctx.followup`, `ctx.modal_response`).
 | [packages.md](packages.md) | `Package` base class, `unpack()`, and the four decorators with **every** parameter (incl. positional booleans, `timeout`). |
 | [commands.md](commands.md) | Declaring slash commands, reading options via `ctx.options`, autocomplete. |
 | [subcommands.md](subcommands.md) | `SubOption`, `@Package.sub`, groups, and how subcommands route. |
-| [components.md](components.md) | Buttons, select menus, action rows, modals, text inputs, styles. `custom_id` matching + timeout. |
-| [context.md](context.md) | `Context` / `Interaction` — `callback`, `followup`, `modal_response`, all attributes, `check_user`. |
-| [models.md](models.md) | `User`, `Member`, `Message`, `Attachment`, `Embed`. |
-| [errors.md](errors.md) | Exception types and when they raise. |
-| [utils.md](utils.md) | `InteractionTypes`, `InteractionCallbackTypes`, avatar helpers. |
-| [gotchas.md](gotchas.md) | **Read this.** Non-obvious invariants: when ack is mandatory, `response_type` meanings, `custom_id` naming rules, timeout semantics, token lifetimes / Unknown Webhook (10015) retries, sync `before_serving` runs in a thread, async footguns. |
+| [components.md](components.md) | Buttons, select menus, action rows, modals, text inputs, styles. `custom_id` matching + timeout. **Components V2** (0.3.0): `TextDisplay`, `Section`, `Thumbnail`, `MediaGallery`, `File`, `Separator`, `Container`, user/role/mentionable/channel selects, `Label` for modals, `attachment://`. |
+| [context.md](context.md) | `Context` / `Interaction` — `callback`, `followup`, `edit_original`, `modal_response`, all attributes, `modal_value` / `modal_select_values`, `check_user`; the `components_v2` rules of each send method. |
+| [models.md](models.md) | `User`, `Member`, `Message` (`flags`, `is_components_v2`), `Attachment`, `Embed`. |
+| [errors.md](errors.md) | Exception types and when they raise (incl. `ComponentsV2Error`). |
+| [utils.md](utils.md) | `InteractionTypes`, `InteractionCallbackTypes`, `MessageFlags`, avatar helpers. |
+| [gotchas.md](gotchas.md) | **Read this.** Non-obvious invariants: when ack is mandatory, `response_type` meanings, `custom_id` naming rules, timeout semantics, token lifetimes / Unknown Webhook (10015) retries, sync `before_serving` runs in a thread, async footguns, **Components V2 rules and what is still UNVERIFIED** (#13). |
 
 ## Public import surface
 
@@ -46,7 +46,9 @@ Top-level (`disunity/__init__.py`): `utils`, `Embed`, `SubOption`, `Message`, `A
 
 `disunity.models` re-exports: `ActionRow`, `Button`, `ButtonStyles`, `MenuOption`, `Modal`,
 `SelectMenu`, `SelectMenuOption`, `TextInputStyles`, `UserTextInput`, `Context`, `Member`,
-`Message`, `User`, `Attachment`. ([src/disunity/models/__init__.py:1](src/disunity/models/__init__.py:1))
+`Message`, `User`, `Attachment`, plus the Components V2 classes `TextDisplay`, `Section`, `Thumbnail`,
+`MediaGallery`, `MediaGalleryItem`, `File`, `Separator`, `SeparatorSpacing`, `Container`, `Label`,
+`SelectDefaultValue`, `UserSelect`, `RoleSelect`, `MentionableSelect`, `ChannelSelect`, `ComponentTypes`. ([src/disunity/models/__init__.py:1](src/disunity/models/__init__.py:1))
 
 Exceptions: `disunity.errors` (base class `DisunityError`); `ExpiredInteractionError` / `MissingTokenError` live in `disunity.models.message`; `EmptyEmbedError` in `disunity.embed`.
 

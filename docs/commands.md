@@ -23,7 +23,7 @@ uses `ctx.followup` (ack). See the ack invariant in [index.md](index.md) and [go
 
 ## Reading options — `ctx.options`
 
-**Source:** [src/disunity/models/context.py:78](src/disunity/models/context.py:78)
+**Source:** [src/disunity/models/context.py:79](src/disunity/models/context.py:79)
 
 `Context.__init__` flattens the interaction's (leaf) options into a plain dict. For sub commands and
 groups, only the sub command's own options are included. It works for commands **and autocomplete**:

@@ -3,7 +3,7 @@
 `Context` is the object passed to every handler. It subclasses `Interaction`. You normally do not
 construct it — the server builds `Context(self, received)` per interaction.
 
-- `Context`: [src/disunity/models/context.py:78](src/disunity/models/context.py:78)
+- `Context`: [src/disunity/models/context.py:79](src/disunity/models/context.py:79)
 - `Interaction` (base): [src/disunity/models/interaction.py:47](src/disunity/models/interaction.py:47)
 
 Import for type hints: `from disunity.models import Context` (not exported at top level).
@@ -21,13 +21,13 @@ Import for type hints: `from disunity.models import Context` (not exported at to
 
 ## `await ctx.callback(...)`
 
-**Source:** [src/disunity/models/context.py:107](src/disunity/models/context.py:107)
+**Source:** [src/disunity/models/context.py:110](src/disunity/models/context.py:110)
 
 ```python
 async def callback(self, content=None, embeds=None, components=None,
                    ephemeral=False,
                    response_type=InteractionCallbackTypes.CHANNEL_MESSAGE_WITH_SOURCE,
-                   allowed_mentions=None) -> dict
+                   allowed_mentions=None, components_v2=False) -> dict
 ```
 
 Builds (and returns) the **first** interaction-response dict. Does **not** perform any HTTP request —
@@ -37,12 +37,42 @@ it just returns the dict your handler should `return`. Also sets `self.acked = T
 |-------|------|---------|---------|
 | `content` | `str \| None` | `None` | Message text. `None` → empty string `""`. Non-str is `str()`-coerced. |
 | `embeds` | `Embed \| list[Embed]` | `None` | One embed or a list; a single `Embed` is wrapped in a list. Each is serialized via `.as_dict()`. Non-`Embed` items are filtered out. |
-| `components` | `ActionRow \| list[ActionRow]` | `None` | One `ActionRow` or a list; serialized via `.to_dict()`. **Must be `ActionRow`s** — raw `Button`/`SelectMenu` are filtered out. A `Modal` cannot be sent here (use `modal_response`). |
+| `components` | `ActionRow \| list[ActionRow]` | `None` | One `ActionRow` or a list; serialized via `.to_dict()`. **Must be `ActionRow`s** — raw `Button`/`SelectMenu` are filtered out. A `Modal` cannot be sent here (use `modal_response`). With Components V2 it may also hold layout components, see below. |
 | `ephemeral` | `bool` | `False` | If `True`, sets `data.flags = 64` (only the invoker sees it). |
 | `response_type` | `int` | `4` (`CHANNEL_MESSAGE_WITH_SOURCE`) | The interaction callback type. See table below. |
 | `allowed_mentions` | `dict \| None` | `None` | Discord allowed-mentions object, put in `data.allowed_mentions` when given. |
+| `components_v2` | `bool` | `False` | Send a [Components V2](components.md#components-v2) message even when `components` only holds `ActionRow`s. Not needed when a layout component is passed. |
 
-**Returns:** `dict` of shape `{"type": response_type, "data": {"content", "embeds", "components"[, "flags"][, "allowed_mentions"]}}`.
+**Returns:** `dict` of shape `{"type": response_type, "data": {"content", "embeds", "components"[, "flags"][, "allowed_mentions"]}}`
+(V2: `{"components", "flags"[, "allowed_mentions"]}`, see below).
+
+### Components V2 in `callback`
+
+The message is a V2 message when `components_v2=True`, when `components` contains a layout component
+(`TextDisplay`, `Section`, `MediaGallery`, `File`, `Separator`, `Container`), or when
+`response_type=7` (`UPDATE_MESSAGE`) is used on a component whose message already has the V2 flag
+(`ctx.raw["message"]["flags"]`, because the flag can't be removed). Then:
+
+- `data` is `{"components": [...], "flags": 32768}` (`flags` is `32768 | 64` with `ephemeral=True`), plus
+  `allowed_mentions` when given. **No `content` or `embeds` key is sent.**
+- `content` that is not `None`, or `embeds` that are neither `None` nor empty, **raise
+  `ComponentsV2Error`** (`embeds=[]` is accepted and not sent). This also applies to `UPDATE_MESSAGE` on a V2
+  message.
+- Only `ActionRow` and the layout components are accepted at the top level (anything else raises), at most
+  40 of them. The `TextDisplay` text may total at most 4000 characters.
+- `response_type=5` (`DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE`) **raises**: a deferred message can't be V2.
+  Defer, then create the message with `edit_original(components=[...])` (or `followup`).
+- A callback **cannot upload files**: components referencing `attachment://` raise for
+  `CHANNEL_MESSAGE_WITH_SOURCE`; use `followup` / `edit_original` instead. `UPDATE_MESSAGE` is exempt
+  (it may reference attachments the message already has; **UNVERIFIED**).
+- `UPDATE_MESSAGE` that converts a **legacy** message to V2 also sends `"content": None` and `"embeds": []`.
+  **UNVERIFIED:** Discord documents this rule for message edits, not for `UPDATE_MESSAGE` callbacks.
+- `UPDATE_MESSAGE` on a V2 message with `components=None` sends `"components": []`, which removes all
+  components from the message (a V2 message has nothing else to show).
+- V2 `CHANNEL_MESSAGE_WITH_SOURCE` and `UPDATE_MESSAGE` callbacks mark the original response as V2, so a
+  later `edit_original` stays V2.
+
+Legacy calls (no V2 involved) build exactly the same body as before. See [gotchas.md](gotchas.md) #13.
 
 ### `response_type` values (`utils.InteractionCallbackTypes`, [src/disunity/utils.py:53](src/disunity/utils.py:53))
 
@@ -64,17 +94,21 @@ return await ctx.callback("Cast your vote", components=row)
 
 # component handler editing its own message
 return await ctx.callback("Updated!", response_type=7)
+
+# Components V2 message (no content/embeds; flag is set automatically)
+return await ctx.callback(components=[TextDisplay("# Hello"), Separator(), ActionRow([...])])
 ```
 
 ---
 
 ## `await ctx.followup(...)`
 
-**Source:** [src/disunity/models/context.py:153](src/disunity/models/context.py:153)
+**Source:** [src/disunity/models/context.py:208](src/disunity/models/context.py:208)
 
 ```python
 async def followup(self, content=None, embeds=None, components=None,
-                   attachments=None, ephemeral=False, allowed_mentions=None) -> Message
+                   attachments=None, ephemeral=False, allowed_mentions=None,
+                   components_v2=False) -> Message
 ```
 
 Sends a webhook follow-up to an **already-acked** interaction (i.e. after a deferred response, or
@@ -89,9 +123,17 @@ after `callback` set `acked`). Performs an actual HTTP `POST` to
 | `attachments` | `Attachment \| list[Attachment]` | `None` | Files to upload; sent as multipart, indexed by position. See [models.md](models.md) `Attachment`. |
 | `ephemeral` | `bool` | `False` | `flags = 64` on the follow-up. |
 | `allowed_mentions` | `dict \| None` | `None` | Discord allowed-mentions object. |
+| `components_v2` | `bool` | `False` | Send a Components V2 message even with only `ActionRow`s. Automatic when a layout component is passed. |
+
+**Components V2:** the body is `{"components", "attachments", "flags": 32768 (| 64 if ephemeral)}` plus
+`allowed_mentions`, with **no `content`/`embeds`** (passing them raises `ComponentsV2Error`). The top-level
+rules are the same as for `callback`. Every `attachment://<name>` referenced by a component must match the
+`filename` of an `Attachment` in `attachments`, else `ComponentsV2Error` lists the missing names. Followups
+need no `?with_components=true` query parameter (webhooks owned by the application can always send
+components). Legacy followups are unchanged.
 
 **Raises:** `errors.InvalidMethodUse` if `self.acked` is `False` ("Cannot followup an interaction that
-hasn't been acked"). **Returns:** `Message` ([src/disunity/models/message.py:21](src/disunity/models/message.py:21))
+hasn't been acked"). **Returns:** `Message` ([src/disunity/models/message.py:22](src/disunity/models/message.py:22))
 wrapping the created message, carrying the interaction token for later edit/delete.
 
 ```python
@@ -105,7 +147,7 @@ async def report(self, ctx):
 deferred response when the first followup arrives and answers 10015. `followup` retries 10015 up to
 3 times (sleeping 0.5s, 1s, 2s — `UNKNOWN_WEBHOOK_RETRY_DELAYS`) as long as it is within 10s of the
 deferral (`UNKNOWN_WEBHOOK_RETRY_WINDOW`, `ctx.deferred_at`); see `_webhook_request`
-([context.py:334](src/disunity/models/context.py:334)). It logs a warning with `ctx.timing_summary()`
+([context.py:442](src/disunity/models/context.py:442)). It logs a warning with `ctx.timing_summary()`
 on success-after-retry and on final failure, then re-raises `HTTPRequestError`.
 
 > Interaction tokens expire ~15 minutes after the interaction. `followup` after that raises
@@ -116,12 +158,13 @@ on success-after-retry and on final failure, then re-raises `HTTPRequestError`.
 
 ## `await ctx.edit_original(...)`, `get_original()`, `delete_original()`
 
-**Source:** [src/disunity/models/context.py:216](src/disunity/models/context.py:216),
-[:260](src/disunity/models/context.py:260), [:265](src/disunity/models/context.py:265)
+**Source:** [src/disunity/models/context.py:291](src/disunity/models/context.py:291),
+[:368](src/disunity/models/context.py:368), [:373](src/disunity/models/context.py:373)
 
 ```python
 async def edit_original(self, content=None, embeds=None, components=None,
-                        attachments=None, allowed_mentions=None) -> Message
+                        attachments=None, allowed_mentions=None,
+                        components_v2=False) -> Message
 async def get_original(self) -> Message
 async def delete_original(self) -> None
 ```
@@ -139,9 +182,26 @@ cannot be changed).
 |-------|------|------------|
 | `content` | `str \| None` | `content` (`str()`-coerced) |
 | `embeds` | `Embed \| list[Embed]` | `embeds` — list of `as_dict()`. `[]` removes all embeds. |
-| `components` | `ActionRow \| list[ActionRow]` | `components` — list of `to_dict()`. **`[]` removes all components.** |
+| `components` | `ActionRow \| list[ActionRow]` | `components` — list of `to_dict()`. **`[]` removes all components.** Layout components allowed, see above. |
 | `attachments` | `Attachment \| list[Attachment]` | `attachments` metadata (`id`, `filename`, `description` when set) and the files are uploaded as multipart exactly like `followup`. `[]` removes all attachments. |
 | `allowed_mentions` | `dict \| None` | `allowed_mentions` as given. |
+| `components_v2` | `bool` | Force a Components V2 edit (see below). |
+
+**Components V2.** The edit is a V2 edit when `components` contains a layout component, when
+`components_v2=True`, or when the original response is already V2 (tracked on the context after a V2
+`callback` of type 4 or 7, after a V2 `edit_original`, or when the returned message carries the flag; the
+flag can't be removed). In a V2 edit:
+
+- `content` that is not `None`, or `embeds` that are neither `None` nor `[]`, raise `ComponentsV2Error`
+  (`embeds=[]` is accepted and not sent). So after a V2 `callback`, `edit_original("text")` raises.
+- `"flags": 32768` is always sent, `components` only when given (`components=[]` clears them).
+- When `attachments` is given it is the full final list, and every `attachment://` reference must match one
+  of them. When `attachments` is `None`, references are **not** validated (the retained attachments are
+  unknown).
+- This is how you create a V2 message after a deferral: `await ctx.edit_original(components=[...])`.
+  No `?with_components=true` is needed (application-owned webhooks can always send components).
+
+Legacy edits are unchanged.
 
 **Raises:** `errors.InvalidMethodUse` if `self.acked` is `False` (`edit_original` only; `get_original` /
 `delete_original` don't check). `HTTPRequestError` on Discord errors (e.g. 404 when there is no
@@ -159,11 +219,11 @@ async def report(self, ctx):
 
 ## `await ctx.modal_response(modal)`
 
-**Source:** [src/disunity/models/context.py:393](src/disunity/models/context.py:393)
+**Source:** [src/disunity/models/context.py:501](src/disunity/models/context.py:501)
 
 Returns `{"type": 9, "data": modal.to_dict()}` to open a modal. The interaction must **not** already
 be acknowledged (you cannot open a modal after `callback`/defer). `modal` is a
-`disunity.models.Modal` ([src/disunity/models/components.py:228](src/disunity/models/components.py:228)).
+`disunity.models.Modal` ([src/disunity/models/components.py:266](src/disunity/models/components.py:266)).
 
 ```python
 from disunity.models import Modal, UserTextInput
@@ -175,13 +235,15 @@ async def feedback(self, ctx):
 ```
 
 Modal submissions arrive as a separate interaction routed to a `@Package.component` whose name
-matches the modal's `custom_id` prefix. Submitted values: `ctx.modal_value(custom_id)` / `ctx.modal_values`.
+matches the modal's `custom_id` prefix. Submitted values: `ctx.modal_value(custom_id)` /
+`ctx.modal_select_values(custom_id)` / `ctx.modal_values`. Modals can contain `Label` and `TextDisplay`
+components, see [components.md](components.md#label).
 
 ---
 
 ## `Context` attributes
 
-Set in `Context.__init__` ([context.py:79](src/disunity/models/context.py:79)) and the `Interaction`
+Set in `Context.__init__` ([context.py:80](src/disunity/models/context.py:80)) and the `Interaction`
 base ([interaction.py:48](src/disunity/models/interaction.py:48)):
 
 | Attribute | Type | Meaning |
@@ -214,13 +276,14 @@ base ([interaction.py:48](src/disunity/models/interaction.py:48)):
 | `invoked_by` | `User \| None` | Command/modal: the acting user. Component: the user who triggered the interaction that created the message (see below). |
 | `used_by` | `User \| None` | Components only: the user who clicked. |
 | `modal_values` | `list[dict] \| None` | Modal submits: every input component, **flattened** (see below). |
+| `_original_is_v2` | `bool` | Internal: whether the original response is a Components V2 message (decides if `edit_original` is a V2 edit). |
 
-Helper: `timing_summary() -> str` ([context.py:368](src/disunity/models/context.py:368)) gives
+Helper: `timing_summary() -> str` ([context.py:476](src/disunity/models/context.py:476)) gives
 human-readable latency (received/deferred/now relative to creation).
 
 ### Resolved option helpers
 
-**Source:** [src/disunity/models/context.py:272](src/disunity/models/context.py:272)
+**Source:** [src/disunity/models/context.py:403](src/disunity/models/context.py:403)
 
 Options of type user/channel/role/mentionable/attachment arrive as an id in `ctx.options`; the objects
 live in `ctx.resolved`. These helpers look them up (ids are normalized with `str()`, since the
@@ -250,7 +313,11 @@ if user is None:
 Flattening ([interaction.py:18](src/disunity/models/interaction.py:18)) handles legacy action rows
 (type 1, `components`) **and** Label components (type 18, single `component`).
 `ctx.modal_value(custom_id, default=None)` ([interaction.py:106](src/disunity/models/interaction.py:106))
-returns one input's `value`.
+returns one text input's `value`. `ctx.modal_select_values(custom_id) -> list[str]`
+([interaction.py:113](src/disunity/models/interaction.py:113)) returns the `values` list of a submitted
+select (user/role/mentionable/channel/string select inside a `Label`), or `[]` when the custom_id is
+missing. A text input has no `values`, so `modal_select_values` gives `[]` for it, and `modal_value`
+gives the default for a select.
 
 ### `invoked_by` vs `used_by` (components)
 
@@ -261,7 +328,7 @@ message — and `used_by` is the user who clicked.
 
 ### `check_user() -> bool`
 
-**Source:** [src/disunity/models/interaction.py:113](src/disunity/models/interaction.py:113)
+**Source:** [src/disunity/models/interaction.py:120](src/disunity/models/interaction.py:120)
 
 Component-only. `True` if `invoked_by.id == used_by.id`. Raises `InvalidMethodUse` on a non-component
 interaction. Returns **`False`** (no exception) when there is no author to compare with (message not

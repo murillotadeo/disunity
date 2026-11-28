@@ -92,10 +92,10 @@ re-raising `error_handler` nothing changes. See [server.md](server.md).
 - **3 seconds:** the initial response (ack/defer or `callback`) must reach Discord within ~3s.
 - **~15 minutes:** the token is valid for follow-ups/edits. After that `ctx.followup` raises
   `HTTPRequestError`; `Message.edit_as_webhook` translates Discord codes `10015`/`50027` into
-  `ExpiredInteractionError` ([message.py:65](src/disunity/models/message.py:65)) and re-raises any other
+  `ExpiredInteractionError` ([message.py:100](src/disunity/models/message.py:100)) and re-raises any other
   `HTTPRequestError`.
 - `ctx.followup` and `ctx.edit_original` raise `InvalidMethodUse` if called before the interaction is acked
-  ([context.py:186](src/disunity/models/context.py:186)).
+  ([context.py:248](src/disunity/models/context.py:248)).
 
 ---
 
@@ -103,7 +103,7 @@ re-raising `error_handler` nothing changes. See [server.md](server.md).
 
 Right after the deferred response is returned, Discord sometimes hasn't processed it yet when the first
 followup arrives, and answers `Unknown Webhook` (code 10015). `ctx.followup` handles this
-([context.py:334](src/disunity/models/context.py:334)):
+([context.py:442](src/disunity/models/context.py:442)):
 - It retries 10015 up to **3 times** (sleeping **0.5s, 1s, 2s**), only while within **10s** of
   `ctx.deferred_at`.
 - It logs a **warning** including `ctx.timing_summary()` when a followup succeeded after retrying, and
@@ -185,3 +185,76 @@ async def load_packages():          # async, so it runs on the serving loop
   **UNVERIFIED** (`ctx.target_id` and the `get_target_*` helpers read the payload but are only unit tested). See [commands.md](commands.md).
 - `ctx.values` for select menus are strings (option values are always sent as `str`).
 - `quart.flask_patch` is not used anymore: `from quart import request`.
+
+---
+
+## 13. Components V2
+
+Reference: [components.md](components.md#components-v2). **None of this has been tested against live
+Discord yet**: the implementation follows Discord's documentation and is unit tested only. Everything
+Discord's docs do not state is listed under "UNVERIFIED" below.
+
+**Rules (all raise `errors.ComponentsV2Error`, a `DisunityError` and a `ValueError`)**
+
+- **No `content` and no `embeds`.** A message using V2 has none of them; put text in a `TextDisplay` and
+  rich blocks in a `Container` / `MediaGallery`. Passing `content` (not `None`) or non-empty `embeds`
+  raises. `embeds=[]` and `None` are accepted but never sent. disunity never sends `content` / `embeds` keys
+  in V2 mode (except the conversion body below).
+- **V2 is chosen by what you pass.** A top-level layout component switches to V2 automatically;
+  `components_v2=True` is only needed for a message with just `ActionRow`s. Without V2, non-`ActionRow`
+  objects in `components` are still silently dropped, as in 0.2.0.
+- **The flag can't be removed, so edits of a V2 message stay V2.** `edit_original` after a V2 `callback`
+  (type 4 or 7) or V2 edit, `Message.edit_as_webhook` / `edit_as_bot` on a message with
+  `is_components_v2`, and `callback(response_type=7)` on a component whose message has the flag all re-send
+  `flags: 32768`, so `content` / `embeds` raise there too, even if you did not pass a layout component.
+  `edit_original` only knows the original is V2 if the V2 callback/edit went through the same `ctx` (or the
+  message it returned carried the flag); otherwise pass `components_v2=True`.
+- **A deferred response (type 5) can't be V2.** `callback(response_type=5, components=[TextDisplay(...)])`
+  raises. Defer (`requires_ack=True`), then create the message with `await ctx.edit_original(components=[...])`
+  or `ctx.followup`.
+- **`callback` can't upload files.** Components that reference `attachment://...` raise in a type 4
+  callback; use `followup` / `edit_original` with `attachments=[...]`. `UPDATE_MESSAGE` (type 7) may
+  reference attachments the message already has (UNVERIFIED below).
+- **Attachments are not shown unless a component references them** (`File`, `Thumbnail`, `MediaGallery`,
+  via `attachment://<filename>`; an `Attachment` object becomes that URL for you). `File` only supports
+  `attachment://`. With `followup` every reference must match an uploaded `Attachment.filename`; with
+  `edit_original(attachments=...)` the list is the full final one and is checked the same way; with
+  `attachments=None` references are not checked.
+- **4000 characters of text in total.** The `TextDisplay` contents of a whole message (including those
+  inside `Section` and `Container`) or modal add up; over 4000 raises. A single `TextDisplay` is 1 to 4000.
+- **Limits:** at most 40 top-level components in a message (raises), `Section` 1 to 3 text displays,
+  `MediaGallery` 1 to 10 items, `Modal` with a `Label`/`TextDisplay` 1 to 5 components and a title of at most 45
+  characters, `Label.label` 1 to 45.
+- **`Thumbnail` is only valid as a `Section` accessory**, and **`Label` only in modals** (top level);
+  disunity raises when you put them anywhere else.
+- **Selects in modals:** `disabled=True` on a select inside a `Label` raises (Discord rejects it).
+  Use `required=` instead. Read them with `ctx.modal_select_values(custom_id)`; `ctx.modal_value` only
+  returns text input values.
+- **`Label` drops the wrapped `UserTextInput`'s own `label`** (the `Label` carries it; the original object
+  is not modified). A `UserTextInput(custom_id)` without a label outside a `Label` raises in `Modal`.
+- Interaction followups and edits don't need `?with_components=true` on the webhook URL: application-owned
+  webhooks can always send components.
+
+**UNVERIFIED (not covered by Discord's docs, or not tested)**
+
+- **Nested components and the 40-component limit.** Discord says a message holds "up to 40 total
+  components" without saying whether nested ones count. disunity enforces 40 at the top level and only
+  **logs a warning** when the whole tree (action row buttons, section accessories, container children, ...)
+  has more than 40 components.
+- **Legacy -> V2 conversion body.** When an edit turns a legacy message into a V2 message disunity sends
+  `"content": null` and `"embeds": []` (the Message resource docs ask for both, the webhook docs only
+  mention null). It is applied by `Message.edit_as_webhook` / `edit_as_bot` and, **by analogy**, to
+  `callback(response_type=7)` on a legacy message. `ctx.edit_original` does **not** send them, so converting an
+  original that still has content or embeds through `edit_original` may be rejected or leave them in
+  place (also UNVERIFIED). Creating the V2 message on a deferred (empty) response is the intended flow.
+- **Whether `content: ""` / `embeds: []` would be accepted** in a V2 body: disunity never sends them.
+- **Omitting the V2 flag when editing a V2 message.** Unknown what Discord does; disunity always re-sends
+  the flag (preserving `SUPPRESS_EMBEDS` in `Message` edits).
+- **Referencing retained attachments in `UPDATE_MESSAGE`** (disunity allows it, no upload happens).
+- **Mixing action-row text inputs and `Label`s in one modal**: allowed by disunity, untested.
+- **A Text Input inside a `Label` keeping its own `label`**: disunity strips it (Discord deprecates it in
+  favour of the `Label`).
+- **Files in followups.** The Execute Webhook docs say `files[n]` upload fails when the V2 flag is set,
+  which conflicts with the `File` component (Discord's Components V2 docs show uploads referenced via
+  `attachment://`). disunity sends followups/edits with `attachments` as multipart together with the V2
+  flag as the V2 docs describe; this is **UNVERIFIED until tested on Discord**.

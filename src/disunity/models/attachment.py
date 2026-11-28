@@ -29,8 +29,10 @@ class Attachment:
         self._content = value
 
     def as_dict(self) -> dict:
-        return {
+        data = {
             "filename": self._filename,
-            "description": self._description,
             "content": self._content,
         }
+        if self._description is not None:
+            data["description"] = self._description
+        return data

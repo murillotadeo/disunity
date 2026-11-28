@@ -64,18 +64,19 @@ class Button:
     ):
         self.dict = {
             "type": 2,
-            "custom_id": custom_id,
             "label": label,
             "style": style,
-            "disabled": disabled
+            "disabled": disabled,
         }
-        
-        # Very wonky patch for whatever the hell Discord just did
+
+        if style == ButtonStyles.LINK:
+            # Discord rejects custom_id on link buttons; url is required.
+            self.dict["url"] = url
+        elif custom_id is not None:
+            self.dict["custom_id"] = custom_id
+
         if emoji and isinstance(emoji, dict):
             self.dict["emoji"] = emoji
-
-        if self.dict["style"] == ButtonStyles.LINK and url is not None:
-            self.dict["url"] = url
 
     def to_dict(self) -> dict:
         return self.dict
@@ -102,9 +103,11 @@ class SelectMenuOption:
     ):
         self.dict = {
             "label": label,
-            "value": value,
-            "description": description
+            "value": str(value),
         }
+
+        if description:
+            self.dict["description"] = description
 
         if emoji and isinstance(emoji, dict):
             self.dict["emoji"] = emoji
@@ -117,7 +120,11 @@ class MenuOption(SelectMenuOption):
     """Alias class for SelectMenuOption."""
 
     def __init__(
-        self, label: str, value: str | int, description: str = "", emoji: dict = {}
+        self,
+        label: str,
+        value: str | int,
+        description: str = "",
+        emoji: dict | None = None,
     ):
         super().__init__(label, value, description, emoji)
 
@@ -152,9 +159,11 @@ class SelectMenu:
             "type": 3,
             "custom_id": custom_id,
             "options": [option.to_dict() for option in options],
-            "placeholder": placeholder,
             "disabled": disabled,
         }
+
+        if placeholder:
+            self.dict["placeholder"] = placeholder
 
     def to_dict(self) -> dict:
         return self.dict
@@ -205,9 +214,11 @@ class UserTextInput:
 
         if value is not None:
             self.dict["value"] = value
-        elif placeholder is not None:
+
+        if placeholder is not None:
             self.dict["placeholder"] = placeholder
-        elif min_length is not None:
+
+        if min_length is not None:
             self.dict["min_length"] = min_length
 
     def to_dict(self) -> dict:

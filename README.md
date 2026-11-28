@@ -85,6 +85,17 @@ This will require that you already have hosting service for the server to run on
 
 The server will receive interactions at the `/interactions` endpoint of your server, e.g. `https://example.com/interactions`. Once you run the server, put that URL into the "Interactions Endpoint URL" of your app in the Discord developer portal.
 
+# Releasing
+
+1. Bump `__version__` in `src/disunity/__init__.py` and update the changelog below.
+2. Commit, then tag and push: `git tag vX.Y.Z && git push origin vX.Y.Z`.
+
+Pushing a `v*` tag runs `.github/workflows/publish.yml`, which checks that the tag matches `__version__`, runs the tests, builds the package and publishes it to PyPI using trusted publishing (no token).
+
+One-time setup:
+- On PyPI, add a trusted publisher for this project: GitHub owner `murillotadeo`, repository `disunity`, workflow `publish.yml`, environment `pypi`.
+- In the GitHub repository settings, create an environment named `pypi`.
+
 # Changelog
 
 ## 0.2.0

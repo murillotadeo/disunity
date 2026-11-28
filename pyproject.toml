@@ -30,6 +30,7 @@ classifiers = [
 dev = [
     "pytest>=8",
     "pytest-asyncio>=0.23",
+    "ruff>=0.6",
 ]
 
 [project.urls]
@@ -46,3 +47,12 @@ where = ["src"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+ignore = ["E501", "B008"]

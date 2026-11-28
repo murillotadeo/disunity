@@ -31,10 +31,10 @@ text, `.code` is `None`.
 ### `InvalidMethodUse(reason)`
 **Source:** [src/disunity/errors.py:5](src/disunity/errors.py:5)
 Raised when an API is used incorrectly:
-- `ctx.followup(...)` before the interaction is acked ([context.py:157](src/disunity/models/context.py:157)).
-- `ctx.check_user()` on a non-component interaction ([interaction.py:117](src/disunity/models/interaction.py:117)).
+- `ctx.followup(...)` before the interaction is acked ([context.py:186](src/disunity/models/context.py:186)).
+- `ctx.check_user()` on a non-component interaction ([interaction.py:122](src/disunity/models/interaction.py:122)).
 - Router: a sub command arrives for a base registered as a plain command, not via `@Package.sub`
-  ([server.py:381](src/disunity/server.py:381)).
+  ([server.py:386](src/disunity/server.py:386)).
 
 ### `CommandNotFound(command)`
 **Source:** [src/disunity/errors.py:10](src/disunity/errors.py:10)
@@ -65,12 +65,12 @@ Raised by `Embed.add_field` when `name` or `value` is `None` or an empty string.
 
 ## How handler exceptions are routed
 
-`DisunityServer._invoke` ([server.py:445](src/disunity/server.py:445)) wraps every handler call
+`DisunityServer._invoke` ([server.py:450](src/disunity/server.py:450)) wraps every handler call
 (commands, sub commands, components, autocomplete) in `try/except Exception` and calls
 `server.error_handler(exc)` **inside the `except` block** (so `traceback.format_exc()` works).
-`global_after_interaction` failures are routed the same way ([server.py:458](src/disunity/server.py:458)).
+`global_after_interaction` failures are routed the same way ([server.py:483](src/disunity/server.py:483)).
 `global_after_interaction` also runs when the handler raised. The **default** `error_handler`
-re-raises ([server.py:110](src/disunity/server.py:110)). Override it in a subclass to report instead:
+re-raises ([server.py:113](src/disunity/server.py:113)). Override it in a subclass to report instead:
 
 ```python
 class MyServer(disunity.DisunityServer):
@@ -79,7 +79,11 @@ class MyServer(disunity.DisunityServer):
         # swallow instead of raising
 ```
 
-> Acked handlers run in background tasks (`_spawn`, [server.py:464](src/disunity/server.py:464)):
+If `error_handler` swallows the exception, the user gets `server.error_message` (ephemeral response, or
+a followup for acked handlers; `None` disables it). A failing fallback followup is logged and does not
+call `error_handler` again. See [server.md](server.md).
+
+> Acked handlers run in background tasks (`_spawn`, [server.py:489](src/disunity/server.py:489)):
 > exceptions there never reach the HTTP response (the deferral was already sent). Task exceptions that
 > escape (e.g. the default raising `error_handler`) are logged ("Unhandled exception in background
 > interaction task") rather than silently lost; still prefer a non-raising `error_handler` for acked

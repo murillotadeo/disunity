@@ -9,8 +9,31 @@ Re-exported from `disunity.__version__` (`"0.2.0"`, [src/disunity/__init__.py:1]
 ## `CDN_URL`
 `"https://cdn.discordapp.com"` ([utils.py:5](src/disunity/utils.py:5)).
 
+## `CUSTOM_ID_SEPARATOR`, `CUSTOM_ID_MAX_LENGTH`
+**Source:** [utils.py:8](src/disunity/utils.py:8), [utils.py:10](src/disunity/utils.py:10)
+`"-"` and `100`: the separator between a component name and its arguments, and Discord's `custom_id`
+length limit. `Package.component` rejects names containing the separator.
+
+## `make_custom_id(name, *args) -> str`
+**Source:** [utils.py:13](src/disunity/utils.py:13). Also exported as `disunity.make_custom_id`.
+Builds a `custom_id` that routes to `@Package.component(name)`: every part is `str()`-converted and
+joined with `CUSTOM_ID_SEPARATOR`. Raises `ValueError` if `name` is empty, any part contains the
+separator (so negative numbers such as `-1` are rejected too), or the result is longer than 100
+characters.
+
+```python
+make_custom_id("vote", 42, "yes")   # "vote-42-yes"
+Button(make_custom_id("vote", poll_id, 1), "Yes")
+```
+
+## `parse_custom_id(custom_id) -> tuple[str, list[str]]`
+**Source:** [utils.py:39](src/disunity/utils.py:39)
+Returns `(name, args)`, the inverse of `make_custom_id`: `parse_custom_id("vote-42-yes") ==
+("vote", ["42", "yes"])`. The server routes with this function, and `ctx.component_name` /
+`ctx.custom_args` are computed with it, so they cannot diverge. Arguments are always strings.
+
 ## `InteractionTypes(IntEnum)`
-**Source:** [utils.py:8](src/disunity/utils.py:8)
+**Source:** [utils.py:45](src/disunity/utils.py:45)
 The incoming interaction `type` discriminator.
 
 | Member | Value |
@@ -22,7 +45,7 @@ The incoming interaction `type` discriminator.
 | `MODAL_SUBMIT` | 5 |
 
 ## `InteractionCallbackTypes(IntEnum)`
-**Source:** [utils.py:16](src/disunity/utils.py:16)
+**Source:** [utils.py:53](src/disunity/utils.py:53)
 The `type` you send back in a response. See [context.md](context.md) for which to use with
 `ctx.callback`.
 
@@ -38,30 +61,37 @@ The `type` you send back in a response. See [context.md](context.md) for which t
 | `PREMIUM_REQUIRED` | 10 | Premium upsell. **UNVERIFIED** here. |
 
 ## `ApplicationCommandOptionTypes(IntEnum)`
-**Source:** [utils.py:27](src/disunity/utils.py:27)
+**Source:** [utils.py:64](src/disunity/utils.py:64)
 `SUB_COMMAND=1`, `SUB_COMMAND_GROUP=2`, `STRING=3`, `INTEGER=4`, `BOOLEAN=5`, `USER=6`, `CHANNEL=7`,
 `ROLE=8`, `MENTIONABLE=9`, `NUMBER=10`, `ATTACHMENT=11`.
 
+## `ChannelTypes(IntEnum)`
+**Source:** [utils.py:78](src/disunity/utils.py:78)
+Discord channel `type` values (compare with `Channel.type`): `GUILD_TEXT=0`, `DM=1`, `GUILD_VOICE=2`,
+`GROUP_DM=3`, `GUILD_CATEGORY=4`, `GUILD_ANNOUNCEMENT=5`, `ANNOUNCEMENT_THREAD=10`,
+`PUBLIC_THREAD=11`, `PRIVATE_THREAD=12`, `GUILD_STAGE_VOICE=13`, `GUILD_DIRECTORY=14`,
+`GUILD_FORUM=15`, `GUILD_MEDIA=16`.
+
 ## `MessageFlags(IntEnum)`
-**Source:** [utils.py:41](src/disunity/utils.py:41)
+**Source:** [utils.py:94](src/disunity/utils.py:94)
 `EPHEMERAL = 64`.
 
 ## `DefaultAvatars(Enum)`
-**Source:** [utils.py:45](src/disunity/utils.py:45)
+**Source:** [utils.py:98](src/disunity/utils.py:98)
 `blurple=0`, `grey=1`, `gray=1`, `green=2`, `orange=3`, `red=4`, `pink=5`. `__str__` returns the name.
 
 ## `default_avatar_index(uid, discriminator=0) -> int`
-**Source:** [utils.py:58](src/disunity/utils.py:58)
+**Source:** [utils.py:111](src/disunity/utils.py:111)
 Default avatar index: `(uid >> 22) % 6` for the new username system (discriminator `0`), else
 `discriminator % 5` for legacy users.
 
 ## `return_avatar_as_cdn(avatar, uid, discriminator=0) -> str`
-**Source:** [utils.py:70](src/disunity/utils.py:70)
+**Source:** [utils.py:123](src/disunity/utils.py:123)
 - With an `avatar` hash: `https://cdn.discordapp.com/avatars/{uid}/{avatar}.{gif|png}?size=1024`
   (`gif` when the hash starts with `a_`).
 - Without: `…/embed/avatars/{default_avatar_index(uid, discriminator)}.png`.
 
 ## `return_member_avatar_as_cdn(avatar, guild_id, uid) -> str`
-**Source:** [utils.py:77](src/disunity/utils.py:77)
+**Source:** [utils.py:130](src/disunity/utils.py:130)
 `https://cdn.discordapp.com/guilds/{guild_id}/users/{uid}/avatars/{avatar}.{gif|png}?size=1024`.
 Used by `Member.server_avatar_url`; `return_avatar_as_cdn` by `User.avatar_url`.

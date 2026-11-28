@@ -20,21 +20,21 @@ def setup(app):
 ```
 
 > The base `Package.__init__` sets `self.commands = []` and `self.components = []`
-> ([src/disunity/package.py:38](src/disunity/package.py:38)). If you override `__init__` you do
+> ([src/disunity/package.py:39](src/disunity/package.py:39)). If you override `__init__` you do
 > **not** need `super().__init__()` — those lists are unused; discovery happens in `unpack()`.
 
 All decorators are `@classmethod`s: write `@Package.command(...)` / `@package.Package.command(...)`.
 
 All decorated methods **must** be `async def`, or the decorator raises `TypeError` at class-definition
 time. `staticmethod`-wrapped coroutines are unwrapped and supported. Each decorator tags the function
-via `_mark` ([package.py:18](src/disunity/package.py:18)), which sets the marker attributes
+via `_mark` ([package.py:19](src/disunity/package.py:19)), which sets the marker attributes
 (`__command__`, `__component__`, `__subcommand__`, `__autocomplete__`) and `__data__`.
 
 ---
 
 ## `@Package.command(name, requires_ack=False, requires_ephemeral=False)`
 
-**Source:** [src/disunity/package.py:43](src/disunity/package.py:43)
+**Source:** [src/disunity/package.py:44](src/disunity/package.py:44)
 
 Declares a top-level slash command (no subcommands).
 
@@ -66,14 +66,14 @@ async def hello(self, ctx):
 
 ## `@Package.component(name, requires_ack=False, requires_ephemeral=False, timeout=0.0)`
 
-**Source:** [src/disunity/package.py:63](src/disunity/package.py:63)
+**Source:** [src/disunity/package.py:64](src/disunity/package.py:64)
 
 Handler for a message component (button / select menu) **and** for modal submits — both route by
 `custom_id`.
 
 | Param | Type | Default | Meaning |
 |-------|------|---------|---------|
-| `name` | `str` | — | Routing key: the part of the incoming `custom_id` **before the first `-`**. Must **not contain `-`** — a `ValueError` is raised at decoration time ([package.py:91](src/disunity/package.py:91)). |
+| `name` | `str` | — | Routing key: the part of the incoming `custom_id` **before the first `-`**. Must **not contain `-`** — a `ValueError` is raised at decoration time ([package.py:92](src/disunity/package.py:92)). |
 | `requires_ack` | `bool` | `False` | If `True`, deferred response (type 6 for components and for modal submits that came from a message, else type 5) and the handler runs in the background; reply with `ctx.followup(...)`. |
 | `requires_ephemeral` | `bool` | `False` | Only with `requires_ack=True`: adds `"data": {"flags": 64}` to the deferred response. |
 | `timeout` | `float` | `0.0` | Seconds after the **creation of the component's message** after which the component stops working. `<= 0` = never. |
@@ -81,10 +81,11 @@ Handler for a message component (button / select menu) **and** for modal submits
 **Positional order:** `(name, requires_ack, requires_ephemeral, timeout)`.
 
 **custom_id rules:** the `custom_id` you put on the button/menu/modal is `f"{name}-{tag}"` (tag = any
-per-instance discriminator, available as `ctx.custom_id`). A bare `custom_id` with no `-` also routes.
+per-instance discriminator, available as `ctx.custom_id`). A bare `custom_id` with no `-` also routes. Build ids with `disunity.make_custom_id(name, *args)`; read the parts
+back with `ctx.component_name` / `ctx.custom_args` (see [components.md](components.md)).
 
 **Timeout semantics** ([identifiers.py:119](src/disunity/identifiers.py:119), enforced in
-[server.py:342](src/disunity/server.py:342)): enforced for **both** acked and non-acked components
+[server.py:345](src/disunity/server.py:345)): enforced for **both** acked and non-acked components
 and for modal submits. Age = now − `ctx.raw["message"]["timestamp"]` (creation time of the message
 holding the component). If exceeded, the response is an ephemeral type-4 "This component has timed
 out." and the **handler does not run**. Interactions without a message (e.g. a modal opened from a
@@ -105,7 +106,7 @@ async def confirm(self, ctx):
 
 ## `@Package.sub(name, sub_commands, group=None)`
 
-**Source:** [src/disunity/package.py:102](src/disunity/package.py:102)
+**Source:** [src/disunity/package.py:104](src/disunity/package.py:104)
 
 Declares subcommands; details in [subcommands.md](subcommands.md).
 
@@ -122,7 +123,7 @@ decorations for the same base `name` — including several for the same group �
 
 ## `@Package.autocomplete(command_name)`
 
-**Source:** [src/disunity/package.py:123](src/disunity/package.py:123)
+**Source:** [src/disunity/package.py:125](src/disunity/package.py:125)
 
 | Param | Type | Meaning |
 |-------|------|---------|
@@ -144,7 +145,7 @@ Builds `Autocomplete(command_name, method)` ([src/disunity/identifiers.py:160](s
 
 ## `Package.unpack()`
 
-**Source:** [src/disunity/package.py:144](src/disunity/package.py:144)
+**Source:** [src/disunity/package.py:146](src/disunity/package.py:146)
 
 Called by `register_package`. Introspects coroutine-function members whose names don't start **and**
 end with `__`, reads `__data__` + marker attributes, returns `Command` / `Component` /

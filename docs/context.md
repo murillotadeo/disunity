@@ -3,7 +3,7 @@
 `Context` is the object passed to every handler. It subclasses `Interaction`. You normally do not
 construct it — the server builds `Context(self, received)` per interaction.
 
-- `Context`: [src/disunity/models/context.py:53](src/disunity/models/context.py:53)
+- `Context`: [src/disunity/models/context.py:78](src/disunity/models/context.py:78)
 - `Interaction` (base): [src/disunity/models/interaction.py:47](src/disunity/models/interaction.py:47)
 
 Import for type hints: `from disunity.models import Context` (not exported at top level).
@@ -15,13 +15,13 @@ Import for type hints: `from disunity.models import Context` (not exported at to
 | Situation | How to respond |
 |-----------|----------------|
 | Handler decorated `requires_ack=False` (default) | **`return await ctx.callback(...)`** (or `return await ctx.modal_response(...)`, or return a raw dict). |
-| Handler decorated `requires_ack=True` | Server already deferred. Use **`await ctx.followup(...)`**. Return value is ignored. |
+| Handler decorated `requires_ack=True` | Server already deferred. Use **`await ctx.followup(...)`** (or **`await ctx.edit_original(...)`** to fill in the deferred response). Return value is ignored. |
 
 ---
 
 ## `await ctx.callback(...)`
 
-**Source:** [src/disunity/models/context.py:78](src/disunity/models/context.py:78)
+**Source:** [src/disunity/models/context.py:107](src/disunity/models/context.py:107)
 
 ```python
 async def callback(self, content=None, embeds=None, components=None,
@@ -44,7 +44,7 @@ it just returns the dict your handler should `return`. Also sets `self.acked = T
 
 **Returns:** `dict` of shape `{"type": response_type, "data": {"content", "embeds", "components"[, "flags"][, "allowed_mentions"]}}`.
 
-### `response_type` values (`utils.InteractionCallbackTypes`, [src/disunity/utils.py:16](src/disunity/utils.py:16))
+### `response_type` values (`utils.InteractionCallbackTypes`, [src/disunity/utils.py:53](src/disunity/utils.py:53))
 
 | Value | Name | Use with `callback` |
 |------:|------|---------------------|
@@ -70,7 +70,7 @@ return await ctx.callback("Updated!", response_type=7)
 
 ## `await ctx.followup(...)`
 
-**Source:** [src/disunity/models/context.py:124](src/disunity/models/context.py:124)
+**Source:** [src/disunity/models/context.py:153](src/disunity/models/context.py:153)
 
 ```python
 async def followup(self, content=None, embeds=None, components=None,
@@ -105,7 +105,7 @@ async def report(self, ctx):
 deferred response when the first followup arrives and answers 10015. `followup` retries 10015 up to
 3 times (sleeping 0.5s, 1s, 2s — `UNKNOWN_WEBHOOK_RETRY_DELAYS`) as long as it is within 10s of the
 deferral (`UNKNOWN_WEBHOOK_RETRY_WINDOW`, `ctx.deferred_at`); see `_webhook_request`
-([context.py:197](src/disunity/models/context.py:197)). It logs a warning with `ctx.timing_summary()`
+([context.py:334](src/disunity/models/context.py:334)). It logs a warning with `ctx.timing_summary()`
 on success-after-retry and on final failure, then re-raises `HTTPRequestError`.
 
 > Interaction tokens expire ~15 minutes after the interaction. `followup` after that raises
@@ -114,9 +114,52 @@ on success-after-retry and on final failure, then re-raises `HTTPRequestError`.
 
 ---
 
+## `await ctx.edit_original(...)`, `get_original()`, `delete_original()`
+
+**Source:** [src/disunity/models/context.py:216](src/disunity/models/context.py:216),
+[:260](src/disunity/models/context.py:260), [:265](src/disunity/models/context.py:265)
+
+```python
+async def edit_original(self, content=None, embeds=None, components=None,
+                        attachments=None, allowed_mentions=None) -> Message
+async def get_original(self) -> Message
+async def delete_original(self) -> None
+```
+
+Act on the **original** interaction response (the deferred "thinking" message, or the message sent
+with `callback`) through `webhooks/{client_id}/{interaction_token}/messages/@original`
+(`PATCH` / `GET` / `DELETE`). All three go through `_webhook_request`, so the Unknown Webhook (10015)
+retry described under `followup` applies. The returned `Message` carries the interaction token.
+
+`edit_original` sends **only the fields you pass** (a field that is `None` is left untouched on
+Discord's side). Unlike `followup` there is no `ephemeral` parameter (the visibility of the original
+cannot be changed).
+
+| Param | Type | Body field |
+|-------|------|------------|
+| `content` | `str \| None` | `content` (`str()`-coerced) |
+| `embeds` | `Embed \| list[Embed]` | `embeds` — list of `as_dict()`. `[]` removes all embeds. |
+| `components` | `ActionRow \| list[ActionRow]` | `components` — list of `to_dict()`. **`[]` removes all components.** |
+| `attachments` | `Attachment \| list[Attachment]` | `attachments` metadata (`id`, `filename`, `description` when set) and the files are uploaded as multipart exactly like `followup`. `[]` removes all attachments. |
+| `allowed_mentions` | `dict \| None` | `allowed_mentions` as given. |
+
+**Raises:** `errors.InvalidMethodUse` if `self.acked` is `False` (`edit_original` only; `get_original` /
+`delete_original` don't check). `HTTPRequestError` on Discord errors (e.g. 404 when there is no
+original response yet).
+
+```python
+@package.Package.command("report", True)
+async def report(self, ctx):
+    await ctx.edit_original("Generating…")        # fills the deferred response
+    ...
+    await ctx.edit_original("Done", components=[])  # drop the buttons
+```
+
+---
+
 ## `await ctx.modal_response(modal)`
 
-**Source:** [src/disunity/models/context.py:256](src/disunity/models/context.py:256)
+**Source:** [src/disunity/models/context.py:393](src/disunity/models/context.py:393)
 
 Returns `{"type": 9, "data": modal.to_dict()}` to open a modal. The interaction must **not** already
 be acknowledged (you cannot open a modal after `callback`/defer). `modal` is a
@@ -138,7 +181,7 @@ matches the modal's `custom_id` prefix. Submitted values: `ctx.modal_value(custo
 
 ## `Context` attributes
 
-Set in `Context.__init__` ([context.py:54](src/disunity/models/context.py:54)) and the `Interaction`
+Set in `Context.__init__` ([context.py:79](src/disunity/models/context.py:79)) and the `Interaction`
 base ([interaction.py:48](src/disunity/models/interaction.py:48)):
 
 | Attribute | Type | Meaning |
@@ -162,22 +205,51 @@ base ([interaction.py:48](src/disunity/models/interaction.py:48)):
 | `resolved` | `dict \| None` | Resolved entities for option ids. |
 | `component_type` | `int \| None` | For components: 2=button, 3=select, etc. |
 | `custom_id` | `str \| None` | Component/modal custom id. |
+| `component_name` | `str \| None` | The part of `custom_id` before the first `-` (the routing name); `None` without a custom_id. |
+| `custom_args` | `list[str]` | The remaining `-`-separated parts of `custom_id` (`[]` when none or no custom_id). See `utils.make_custom_id`. |
 | `values` | `list` | Selected values for select menus (strings). |
 | `command_name` | `str \| None` | `data["name"]`; the **base** name for sub commands. |
+| `target_id` | `int \| None` | Id of the targeted user/message for user / message context-menu commands, else `None`. |
 | `member` | `Member \| None` | Guild member (None in DMs). |
 | `invoked_by` | `User \| None` | Command/modal: the acting user. Component: the user who triggered the interaction that created the message (see below). |
 | `used_by` | `User \| None` | Components only: the user who clicked. |
 | `modal_values` | `list[dict] \| None` | Modal submits: every input component, **flattened** (see below). |
 
-Helper: `timing_summary() -> str` ([context.py:231](src/disunity/models/context.py:231)) gives
+Helper: `timing_summary() -> str` ([context.py:368](src/disunity/models/context.py:368)) gives
 human-readable latency (received/deferred/now relative to creation).
+
+### Resolved option helpers
+
+**Source:** [src/disunity/models/context.py:272](src/disunity/models/context.py:272)
+
+Options of type user/channel/role/mentionable/attachment arrive as an id in `ctx.options`; the objects
+live in `ctx.resolved`. These helpers look them up (ids are normalized with `str()`, since the
+`resolved` maps are keyed by string) and return `None` when the option is missing or can't be
+resolved. They only read the payload, no HTTP.
+
+| Method | Returns | Notes |
+|--------|---------|-------|
+| `get_user(option_name)` | `User \| None` | `None` for a mentionable option that is a role. |
+| `get_member(option_name)` | `Member \| None` | `resolved.members[id]` has no `"user"`, so the resolved user is merged in; `member.guild_id` is `ctx.guild_id`. `None` if there is no member or no user for the id (e.g. in DMs). |
+| `get_role(option_name)` | `Role \| None` | See [models.md](models.md). Also works for a mentionable that is a role. |
+| `get_channel(option_name)` | `Channel \| None` | Partial channel from the resolved data. |
+| `get_attachment(option_name)` | `ResolvedAttachment \| None` | The file the user uploaded (`url`, `filename`, ...). |
+| `get_target_user()` | `User \| None` | User context-menu command: `resolved.users[target_id]`. |
+| `get_target_member()` | `Member \| None` | User context-menu command, merged like `get_member`. |
+| `get_target_message()` | `Message \| None` | Message context-menu command: `resolved.messages[target_id]`, carrying the interaction token. |
+
+```python
+user = ctx.get_user("who")            # slash command with a USER option
+if user is None:
+    return await ctx.callback("Pick a user.", ephemeral=True)
+```
 
 ### Modal values
 
 `modal_values` is a flat list of the input component dicts (each has `custom_id`, `value`, ...).
 Flattening ([interaction.py:18](src/disunity/models/interaction.py:18)) handles legacy action rows
 (type 1, `components`) **and** Label components (type 18, single `component`).
-`ctx.modal_value(custom_id, default=None)` ([interaction.py:101](src/disunity/models/interaction.py:101))
+`ctx.modal_value(custom_id, default=None)` ([interaction.py:106](src/disunity/models/interaction.py:106))
 returns one input's `value`.
 
 ### `invoked_by` vs `used_by` (components)
@@ -189,7 +261,7 @@ message — and `used_by` is the user who clicked.
 
 ### `check_user() -> bool`
 
-**Source:** [src/disunity/models/interaction.py:108](src/disunity/models/interaction.py:108)
+**Source:** [src/disunity/models/interaction.py:113](src/disunity/models/interaction.py:113)
 
 Component-only. `True` if `invoked_by.id == used_by.id`. Raises `InvalidMethodUse` on a non-component
 interaction. Returns **`False`** (no exception) when there is no author to compare with (message not

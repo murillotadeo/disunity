@@ -1,10 +1,10 @@
 # Subcommands & subcommand groups
 
 Subcommands are declared with `@Package.sub` and a `SubOption`. The relevant source is
-[src/disunity/package.py:102](src/disunity/package.py:102) (decorator),
+[src/disunity/package.py:104](src/disunity/package.py:104) (decorator),
 [src/disunity/identifiers.py:9](src/disunity/identifiers.py:9) (`SubOption`, `SubCommand`,
 `TopLevelSubCommand`, `CacheableSubCommand`), and `_resolve_command` at
-[src/disunity/server.py:366](src/disunity/server.py:366).
+[src/disunity/server.py:371](src/disunity/server.py:371).
 
 ---
 
@@ -32,7 +32,7 @@ A bare `str` used in place of a `SubOption` is equivalent to `SubOption(name, Fa
 
 ## `@Package.sub(name, sub_commands, group=None)`
 
-**Source:** [src/disunity/package.py:102](src/disunity/package.py:102)
+**Source:** [src/disunity/package.py:104](src/disunity/package.py:104)
 
 One decorated method handles one or more subcommands of the base command `name`. The **same**
 handler coroutine is invoked for every subcommand it lists; branch on `ctx.sub_command` (and
@@ -69,8 +69,8 @@ replaces the plain command.
 
 ## Routing & dispatch
 
-`_resolve_command` ([server.py:366](src/disunity/server.py:366)) uses `split_sub_command`
-([context.py:25](src/disunity/models/context.py:25)) on `data.options`:
+`_resolve_command` ([server.py:371](src/disunity/server.py:371)) uses `split_sub_command`
+([context.py:30](src/disunity/models/context.py:30)) on `data.options`:
 
 1. **Group** — first option has type 2: group = its name, sub command = its first nested option.
 2. **Direct sub command** — first option has type 1.

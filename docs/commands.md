@@ -23,7 +23,7 @@ uses `ctx.followup` (ack). See the ack invariant in [index.md](index.md) and [go
 
 ## Reading options — `ctx.options`
 
-**Source:** [src/disunity/models/context.py:53](src/disunity/models/context.py:53)
+**Source:** [src/disunity/models/context.py:78](src/disunity/models/context.py:78)
 
 `Context.__init__` flattens the interaction's (leaf) options into a plain dict. For sub commands and
 groups, only the sub command's own options are included. It works for commands **and autocomplete**:
@@ -58,7 +58,7 @@ attribute fixed at `2`, [identifiers.py:145](src/disunity/identifiers.py:145)).
 ## Autocomplete
 
 Declared with `@Package.autocomplete("command_name")`
-([src/disunity/package.py:123](src/disunity/package.py:123)). The handler returns a `list` of choice
+([src/disunity/package.py:125](src/disunity/package.py:125)). The handler returns a `list` of choice
 dicts (at most **25** are sent). The router responds with type `8`.
 
 ```python

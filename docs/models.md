@@ -1,4 +1,4 @@
-# Data models — `User`, `Member`, `Message`, `Attachment`, `Embed`
+# Data models — `User`, `Member`, `Message`, `Attachment`, `Role`, `Channel`, `ResolvedAttachment`, `Embed`
 
 These wrap Discord payload data and/or build outgoing JSON. `User`, `Member`, `Message`,
 `Attachment` are re-exported from `disunity.models`; `Embed`, `Message`, `Attachment` are also at the
@@ -61,7 +61,7 @@ Properties (`filename`, `content`, `description`) are read/write. `as_dict()` �
 `{"filename", "content"[, "description"]}`.
 
 > In `followup`, attachments are sent as multipart `files[<index>]` with the JSON `attachments`
-> array referencing the same indices ([src/disunity/models/context.py:170](src/disunity/models/context.py:170)).
+> array referencing the same indices ([src/disunity/models/context.py:197](src/disunity/models/context.py:197)).
 
 ```python
 from disunity import Attachment
@@ -103,6 +103,34 @@ PATCHes via the bot API (`channels/{channel_id}/messages/{id}`); sends only prov
 
 `MissingTokenError` / `ExpiredInteractionError` are defined in
 [src/disunity/models/message.py:9](src/disunity/models/message.py:9) and subclass `DisunityError`.
+
+---
+
+## `Role(raw)`
+**Source:** [src/disunity/models/role.py:3](src/disunity/models/role.py:3)
+
+A role from `ctx.resolved["roles"]` (returned by `ctx.get_role`). Only `id` is required; every other
+key falls back to a default. Re-exported from `disunity.models` (not the top-level package).
+
+Attributes: `raw`, `id: int`, `name: str` (`""`), `color: int` (0), `hoist: bool`, `position: int` (0),
+`permissions: int` (`int()` of the string, 0), `managed: bool`, `mentionable: bool`, `icon: str | None`,
+`unicode_emoji: str | None`, `flags: int` (0). Property `mention` → `<@&id>`.
+
+## `Channel(raw)`
+**Source:** [src/disunity/models/channel.py:3](src/disunity/models/channel.py:3)
+
+A **partial** channel from `ctx.resolved["channels"]` (returned by `ctx.get_channel`). Only `id` is
+required. Attributes: `raw`, `id: int`, `type: int` (0; compare with `utils.ChannelTypes`),
+`name: str | None`, `parent_id: int | None`, `permissions: int` (the invoker's permissions in the
+channel, 0 if absent), `nsfw: bool`, `thread_metadata: dict | None`. Property `mention` → `<#id>`.
+
+## `ResolvedAttachment(raw)`
+**Source:** [src/disunity/models/resolved_attachment.py:3](src/disunity/models/resolved_attachment.py:3)
+
+A file **uploaded by a user** in an attachment option (returned by `ctx.get_attachment`). Not to be
+confused with `Attachment`, which is a file *you* upload with a response. Only `id` is required.
+Attributes: `raw`, `id: int`, `filename: str`, `size: int` (0), `url: str`, `proxy_url: str`,
+`content_type`, `description`, `title`, `height`, `width` (all `None` when absent), `ephemeral: bool`.
 
 ---
 

@@ -112,6 +112,11 @@ The server will receive interactions at the `/interactions` endpoint of your ser
 - `make_https_request`: shared aiohttp session (closed `after_serving`), 429 retry honoring `retry_after` (`max_rate_limit_retries`, `max_rate_limit_wait`), async `auth()`.
 - `ctx.followup` retries Unknown Webhook (10015) up to 3 times shortly after deferring and logs timing; the server warns when the initial response is late (`late_response_warning`).
 - `ValueError` for component names containing `-`; warnings for duplicate registrations.
+- `ctx.edit_original(...)` (only the given fields are sent, `components=[]` clears), `ctx.get_original()`, `ctx.delete_original()`; they share the Unknown Webhook retry with `followup`.
+- Resolved option helpers: `ctx.get_user/get_member/get_role/get_channel/get_attachment(option_name)`, `ctx.target_id` and `ctx.get_target_user/get_target_member/get_target_message()` for context menu commands.
+- Models `Role`, `Channel`, `ResolvedAttachment` (in `disunity.models`) and `utils.ChannelTypes`.
+- `DisunityServer.error_message`: when a handler raises and `error_handler` swallows the exception, the user gets an ephemeral "Something went wrong" message (response or followup); set it to `None` to disable.
+- `make_custom_id(name, *args)` / `utils.parse_custom_id`, `utils.CUSTOM_ID_SEPARATOR` / `CUSTOM_ID_MAX_LENGTH`, and `ctx.component_name` / `ctx.custom_args`; routing uses `parse_custom_id`.
 
 ### Changed
 - Runtime dependencies are real `[project].dependencies`: `quart>=0.20`, `aiohttp>=3.9`, `PyNaCl>=1.5`. Python >= 3.10.

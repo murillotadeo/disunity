@@ -42,12 +42,22 @@ row = ActionRow([
 
 ---
 
+## Building and reading custom ids
+
+Use `disunity.make_custom_id(name, *args)` (`utils.make_custom_id`) instead of formatting ids by hand:
+`make_custom_id("vote", poll_id, 1)` → `"vote-12-1"`. It `str()`s every part and raises `ValueError`
+for an empty name, a part containing `-` (including negative numbers) or a result over 100 characters.
+In the handler, `ctx.component_name` is the routing name and `ctx.custom_args` the remaining parts as
+strings (`["12", "1"]`); `ctx.custom_id` is still the raw string. See [utils.md](utils.md).
+
+---
+
 ## `Button(custom_id, label, style=ButtonStyles.PRIMARY, emoji=None, url=None, disabled=False)`
 **Source:** [src/disunity/models/components.py:38](src/disunity/models/components.py:38)
 
 | Param | Type | Default | Meaning |
 |-------|------|---------|---------|
-| `custom_id` | `str \| None` | — (positional) | Routing id. Ignored for `LINK` buttons (pass `None`). Convention: `f"{component_name}-{tag}"` — the substring before the first `-` selects the `@Package.component` handler. |
+| `custom_id` | `str \| None` | — (positional) | Routing id. Ignored for `LINK` buttons (pass `None`). Convention: `f"{component_name}-{tag}"` — the substring before the first `-` selects the `@Package.component` handler (see "Building and reading custom ids" above). |
 | `label` | `str` | — (positional) | Button text. |
 | `style` | `int` | `ButtonStyles.PRIMARY` (1) | One of `ButtonStyles`. |
 | `emoji` | `dict \| None` | `None` | Partial emoji object, e.g. `{"name": "🔥"}` or `{"id": "123", "name": "x"}`. Only added if a non-empty `dict`. |
@@ -136,7 +146,7 @@ A modal text field (component type 4). Only valid inside a `Modal`.
 | Param | Type | Default | Meaning |
 |-------|------|---------|---------|
 | `title` | `str` | — | Modal title. |
-| `custom_id` | `str` | — | Modal id. On submit, routed to the `@Package.component` whose name matches `custom_id.split("-")[0]`. |
+| `custom_id` | `str` | — | Modal id. On submit, routed to the `@Package.component` whose name matches the part before the first `-` (`utils.parse_custom_id`). |
 | `components` | `list[UserTextInput]` | — | Inputs. **Raises `ValueError` if empty.** Each input is automatically wrapped in its **own** `ActionRow` (one input per row, as Discord requires). |
 
 `to_dict()` → `{"title", "custom_id", "components": [ActionRow([input]).to_dict(), ...]}`.

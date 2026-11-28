@@ -92,7 +92,9 @@ class ChannelTypes(IntEnum):
 
 
 class MessageFlags(IntEnum):
+    SUPPRESS_EMBEDS = 4
     EPHEMERAL = 64
+    IS_COMPONENTS_V2 = 1 << 15
 
 
 class DefaultAvatars(Enum):

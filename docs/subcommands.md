@@ -1,16 +1,16 @@
 # Subcommands & subcommand groups
 
 Subcommands are declared with `@Package.sub` and a `SubOption`. The relevant source is
-[src/disunity/package.py:97](src/disunity/package.py:97) (decorator),
-[src/disunity/identifiers.py:5](src/disunity/identifiers.py:5) (`SubOption`, `SubCommand`,
-`TopLevelSubCommand`, `CacheableSubCommand`), and the router `match` block at
-[src/disunity/server.py:234](src/disunity/server.py:234).
+[src/disunity/package.py:102](src/disunity/package.py:102) (decorator),
+[src/disunity/identifiers.py:9](src/disunity/identifiers.py:9) (`SubOption`, `SubCommand`,
+`TopLevelSubCommand`, `CacheableSubCommand`), and `_resolve_command` at
+[src/disunity/server.py:366](src/disunity/server.py:366).
 
 ---
 
 ## `SubOption(name, requires_ack=False, requires_ephemeral=False)`
 
-**Source:** [src/disunity/identifiers.py:5](src/disunity/identifiers.py:5)
+**Source:** [src/disunity/identifiers.py:9](src/disunity/identifiers.py:9)
 
 A lightweight descriptor that lets one subcommand carry its own ack/ephemeral settings. Exported at
 top level as `disunity.SubOption`.
@@ -32,11 +32,11 @@ A bare `str` used in place of a `SubOption` is equivalent to `SubOption(name, Fa
 
 ## `@Package.sub(name, sub_commands, group=None)`
 
-**Source:** [src/disunity/package.py:97](src/disunity/package.py:97)
+**Source:** [src/disunity/package.py:102](src/disunity/package.py:102)
 
 One decorated method handles one or more subcommands of the base command `name`. The **same**
-handler coroutine is invoked for every subcommand it lists; branch on `ctx.command_name` or the
-options to tell them apart (see "routing & dispatch" below).
+handler coroutine is invoked for every subcommand it lists; branch on `ctx.sub_command` (and
+`ctx.sub_command_group`) to tell them apart.
 
 | Param | Type | Default | Meaning |
 |-------|------|---------|---------|
@@ -46,44 +46,44 @@ options to tell them apart (see "routing & dispatch" below).
 
 ### How `sub_commands` is normalized
 
-`TopLevelSubCommand.__init__` ([src/disunity/identifiers.py:50](src/disunity/identifiers.py:50))
+`TopLevelSubCommand.__init__` ([src/disunity/identifiers.py:54](src/disunity/identifiers.py:54))
 turns the argument into a list of `SubCommand` objects, all bound to the **same** coroutine:
 - `str` → `SubCommand(name, coroutine, False, False)`
 - `SubOption` → `SubCommand(opt.name, coroutine, opt.ack, opt.ephemeral)`
-- `list` → each element handled as above (a list may mix `str` and `SubOption`).
+- `list` → each element handled as above. Any other element type raises `TypeError`.
 
 ### Cache merge
 
-`ApplicationCache.add_item` ([src/disunity/cache.py:19](src/disunity/cache.py:19)) stores subcommand
-bases under `commands["2"][base_name]` as a `CacheableSubCommand`. Multiple `@Package.sub`
-decorations with the **same base `name`** are merged (`.add(incoming)`), so you can split a base
-command's subcommands across several methods.
+`ApplicationCache.add_item` ([src/disunity/cache.py:22](src/disunity/cache.py:22)) stores sub command
+bases under `commands[base_name]` as a `CacheableSubCommand`
+([identifiers.py:85](src/disunity/identifiers.py:85)). Several `@Package.sub` decorations with the
+**same base name — and the same group** — are merged (they no longer overwrite each other), so you can
+split a base command's subcommands across methods. Layout of `CacheableSubCommand.map`:
+- Direct subcommands (`group is None`) → `map["sub_commands"][sub_name]`.
+- Grouped → `map[group_name][sub_name]`.
 
-`CacheableSubCommand.map` ([src/disunity/identifiers.py:88](src/disunity/identifiers.py:88)) layout:
-- Direct subcommands (`group is None`) → `map["sub_commands"][sub_name] = SubCommand`.
-- Grouped subcommands → `map[group_name][sub_name] = SubCommand`.
+Registering a sub command whose base name was already a plain `@Package.command` logs a warning and
+replaces the plain command.
 
 ---
 
 ## Routing & dispatch
 
-The router `match`es the incoming command's `data.options`
-([src/disunity/server.py:234](src/disunity/server.py:234)):
+`_resolve_command` ([server.py:366](src/disunity/server.py:366)) uses `split_sub_command`
+([context.py:25](src/disunity/models/context.py:25)) on `data.options`:
 
-1. **Subcommand group** — `options == [{"name": <group>, "options": [...], "type": 2}]`:
-   `coroutine = command.map[group].get(sub_name)`, where `sub_name = options[0]["name"]`. The
-   subcommand's own options are injected as `data["injected"] = options[0]["options"]`.
-2. **Direct subcommand** — `options == [{"name": <sub>, "options": [...], "type": 1}]`:
-   `coroutine = command.map["sub_commands"].get(sub_name)`; injected options = `options`.
-3. **Plain command with options** / **bare command** — falls through to non-subcommand handling.
+1. **Group** — first option has type 2: group = its name, sub command = its first nested option.
+2. **Direct sub command** — first option has type 1.
+3. Otherwise a plain command.
 
-If the matched base command is not a `CacheableSubCommand`, the router raises `InvalidMethodUse`
-("…must be registered using the `Package.sub` decorator"). If the specific subcommand isn't found,
-`CommandNotFound` is raised.
+For a `CacheableSubCommand` base, `command.get(sub, group)` is looked up; missing → `CommandNotFound`
+(message includes `"base group sub"`). If a sub command arrives for a base registered as a plain
+command → `InvalidMethodUse` ("…must be registered using the `Package.sub` decorator").
 
-A subcommand's ack/ephemeral come from its `SubCommand` (i.e. from the `SubOption` you supplied),
-**not** from the base. The deferred-command ephemeral bug (see [server.md](server.md)) applies here
-too — `requires_ephemeral=True` on an acked subcommand will hit the same `KeyError`.
+The sub command's own options are flattened into `ctx.options`; `ctx.sub_command` and
+`ctx.sub_command_group` hold the names. A sub command's ack/ephemeral come from its `SubCommand`
+(i.e. your `SubOption`), **not** from the base. `requires_ephemeral=True` on an acked sub command works
+(`{"type": 5, "data": {"flags": 64}}`).
 
 ---
 
@@ -101,18 +101,14 @@ class Settings(package.Package):
     # one method handles both `/config get` and `/config set`
     @package.Package.sub("config", ["get", SubOption("set", requires_ack=True)])
     async def config(self, ctx):
-        if ctx.command_name == "config":          # base name; dispatch on the sub
-            ...
-        sub = ctx.raw["data"]["options"][0]["name"]   # the chosen subcommand name
-        if sub == "get":
+        if ctx.sub_command == "get":
             return await ctx.callback("current value …")
         else:  # "set" — acked
             await ctx.followup("updated")
 ```
 
-> Distinguishing which subcommand fired: `ctx.command_name` holds the **base** name. The chosen
-> subcommand name is in the raw payload (`ctx.raw["data"]["options"][0]["name"]`), and that
-> subcommand's options have been flattened into `ctx.options`.
+> `ctx.command_name` is the **base** name (`config`); the chosen sub command is `ctx.sub_command`,
+> and its options are flattened into `ctx.options`.
 
 ### Subcommand group
 
@@ -120,6 +116,7 @@ class Settings(package.Package):
 @package.Package.sub("mod", ["ban", "kick"], group="punish")
 async def punish(self, ctx):
     # routed for `/mod punish ban` and `/mod punish kick`
+    # ctx.sub_command_group == "punish"; ctx.sub_command == "ban" / "kick"
     ...
 ```
 

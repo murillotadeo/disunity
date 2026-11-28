@@ -2,10 +2,10 @@ import time
 
 import pytest
 
+from conftest import FAKE_MESSAGE, command_payload
 from disunity import errors
 from disunity.models import context as context_module
 from disunity.models.context import Context
-from conftest import FAKE_MESSAGE, command_payload
 
 UNKNOWN_WEBHOOK = {"message": "Unknown Webhook", "code": 10015}
 

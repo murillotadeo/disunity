@@ -1,6 +1,6 @@
+from conftest import base, user_dict
 from disunity.models import Channel, Member, Message, ResolvedAttachment, Role, User
 from disunity.models.context import Context
-from conftest import base, user_dict
 
 RESOLVED = {
     "users": {"10": user_dict("10", "alice"), "11": user_dict("11", "bob")},

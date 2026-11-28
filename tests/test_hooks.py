@@ -1,6 +1,6 @@
 import pytest
 
-from conftest import command_payload, component_payload, names
+from conftest import command_payload, component_payload
 
 
 @pytest.fixture

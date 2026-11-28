@@ -100,7 +100,7 @@ class DisunityServer(quart.Quart):
 
     def load_package(self, package_path):
         package = importlib.import_module(package_path)
-        setup = getattr(package, "setup")
+        setup = package.setup
         setup(self)
 
     def register_package(self, package_class):

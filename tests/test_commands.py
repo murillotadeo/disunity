@@ -1,7 +1,7 @@
 import pytest
 
-from disunity import errors
 from conftest import command_payload, names
+from disunity import errors
 
 
 async def test_plain_command_returns_callback(client, post_interaction, package):

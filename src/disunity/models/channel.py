@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+
 class Channel:
     """A (partial) channel as found in an interaction's resolved data."""
 

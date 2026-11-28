@@ -1,4 +1,4 @@
-from conftest import autocomplete_payload, names
+from conftest import autocomplete_payload
 
 
 async def test_autocomplete_nested_sub_command_options(client, post_interaction, package):
@@ -36,6 +36,7 @@ async def test_autocomplete_none_gives_empty_choices(client, post_interaction):
 
 async def test_autocomplete_unknown_raises(app):
     import pytest
+
     from disunity import errors
 
     with pytest.raises(errors.AutocompleteNotFound):

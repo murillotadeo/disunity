@@ -1,11 +1,11 @@
 import pytest
 
+from conftest import component_payload, member_dict, user_dict
 from disunity import Embed, errors
 from disunity.embed import EmptyEmbedError
 from disunity.models import Button, ButtonStyles, Member, Message, SelectMenuOption, UserTextInput
 from disunity.models.context import Context
 from disunity.models.message import ExpiredInteractionError
-from conftest import component_payload, member_dict, user_dict
 
 CDN = "https://cdn.discordapp.com"
 

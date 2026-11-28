@@ -1,7 +1,7 @@
 import pytest
 
-from disunity import errors
 from conftest import command_payload, names
+from disunity import errors
 
 
 async def test_sub_command_routes_with_options(client, post_interaction, package):

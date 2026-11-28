@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+
 class ResolvedAttachment:
     """An attachment uploaded by a user, as found in an interaction's resolved data."""
 

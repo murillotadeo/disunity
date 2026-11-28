@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+
 class Role:
     def __init__(self, raw: dict):
         self.raw: dict = raw

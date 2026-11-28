@@ -7,7 +7,6 @@ from nacl.signing import SigningKey
 
 from disunity import DisunityServer, Package, SubOption
 
-
 # --------------------------------------------------------------------- payloads
 
 def new_id() -> str:

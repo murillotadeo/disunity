@@ -2,8 +2,8 @@ import logging
 
 import pytest
 
-from disunity import Package
 from conftest import command_payload, component_payload
+from disunity import Package
 
 FALLBACK = {
     "type": 4,
@@ -195,8 +195,8 @@ async def test_deferred_fallback_skipped_for_dead_token(app, monkeypatch):
     import time
 
     from disunity import errors
-    from disunity.models.context import Context
     from disunity.identifiers import Command
+    from disunity.models.context import Context
 
     calls = []
 

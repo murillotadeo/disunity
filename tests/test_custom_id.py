@@ -1,9 +1,9 @@
 import pytest
 
 import disunity
+from conftest import command_payload, component_payload, modal_payload, names
 from disunity import utils
 from disunity.models.context import Context
-from conftest import command_payload, component_payload, modal_payload, names
 
 
 def test_constants():

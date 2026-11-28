@@ -2,12 +2,12 @@ import time
 
 import pytest
 
+from conftest import FAKE_MESSAGE, command_payload
 from disunity import Attachment, Embed, errors
 from disunity.models import Button, ButtonStyles, Message
 from disunity.models import context as context_module
 from disunity.models.components import ActionRow
 from disunity.models.context import Context
-from conftest import FAKE_MESSAGE, command_payload
 
 URL = "webhooks/123/interaction-token/messages/@original"
 UNKNOWN_WEBHOOK = {"message": "Unknown Webhook", "code": 10015}

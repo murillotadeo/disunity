@@ -1,7 +1,7 @@
 import pytest
 
-from disunity import Package, errors
 from conftest import component_payload, modal_payload, names
+from disunity import Package, errors
 
 
 async def test_component_routes_by_prefix(client, post_interaction, package):

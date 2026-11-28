@@ -1,6 +1,6 @@
 # disunity
 
-Python framework for Discord interactions using a web server (Quart). Version 0.2.0, Python >= 3.10.
+Python framework for Discord interactions using a web server (Quart). Version 0.3.0, Python >= 3.10.
 
 # Installation
 
@@ -66,6 +66,33 @@ def setup(app):
     app.register_package(FirstPackage(app))
 ```
 
+# Components V2
+
+Discord's Components V2 lets a message be built from layout components (text, sections, images, files, separators, containers) instead of `content` and `embeds`. Passing a layout component to `components` enables it automatically (the `IS_COMPONENTS_V2` flag is set for you); such a message can't have `content` or `embeds`:
+
+```python
+from disunity.models import (
+    ActionRow, Button, ButtonStyles, Container, Section, Separator, TextDisplay, Thumbnail,
+)
+
+@package.Package.command("poll")
+async def poll(self, ctx):
+    return await ctx.callback(components=[
+        Container([
+            Section(["## Favourite color?", "Vote below."],
+                    Thumbnail("https://example.com/palette.png", description="Color palette")),
+            Separator(),
+            TextDisplay("Votes close in 10 minutes."),
+            ActionRow([
+                Button("vote-blue", "Blue", ButtonStyles.PRIMARY),
+                Button("vote-red", "Red", ButtonStyles.DANGER),
+            ]),
+        ], accent_color=0x5865F2),
+    ])
+```
+
+See [docs/components.md](docs/components.md) and [docs/gotchas.md](docs/gotchas.md) (#13, including what is still unverified against live Discord).
+
 # Documentation
 
 Agent-oriented reference docs live in [docs/](docs/index.md).
@@ -97,6 +124,26 @@ One-time setup:
 - In the GitHub repository settings, create an environment named `pypi`.
 
 # Changelog
+
+## 0.3.0
+
+Unreleased. Nothing breaking: legacy messages, components and modals produce exactly the same payloads as in 0.2.0. Components V2 has not been tested against live Discord yet (see `docs/gotchas.md` #13).
+
+### Added
+- Components V2 layout components (`disunity.models`): `TextDisplay`, `Section`, `Thumbnail`, `MediaGallery` / `MediaGalleryItem`, `File`, `Separator` / `SeparatorSpacing`, `Container`, all with an optional `id`. Media accepts a URL or an `Attachment` (sent as `attachment://<filename>`); `File` only supports `attachment://`.
+- Native selects `UserSelect`, `RoleSelect`, `MentionableSelect`, `ChannelSelect` (with `channel_types`) and `SelectDefaultValue`; `ComponentTypes` constants.
+- `Label` (modals only) wrapping a `UserTextInput`, `SelectMenu` or any of the new selects; `Modal` now accepts `Label` and `TextDisplay`.
+- `components_v2` parameter on `ctx.callback`, `ctx.followup`, `ctx.edit_original`, `Message.edit_as_webhook` and `Message.edit_as_bot`. The V2 flag is set automatically when a layout component is passed, and kept on messages that already have it.
+- `Message.flags` and `Message.is_components_v2`.
+- `ctx.modal_select_values(custom_id)` to read selects submitted inside a modal `Label`.
+- `utils.MessageFlags.SUPPRESS_EMBEDS` (4) and `IS_COMPONENTS_V2` (`1 << 15`).
+- `errors.ComponentsV2Error` (a `DisunityError` and a `ValueError`) for invalid layouts and for mixing V2 with `content` / `embeds`.
+- Optional new arguments on existing classes: `SelectMenuOption` / `MenuOption` `default`; `SelectMenu` `min_values`, `max_values`, `required`; `UserTextInput` `label` may be `None` when wrapped in a `Label`.
+
+### Changed
+- V2 messages can't have `content` or `embeds`, can't be deferred with type 5 (defer, then `edit_original`), and `ctx.callback` can't upload files (use `followup` / `edit_original` for `attachment://` references).
+- `Modal` with a `Label` or `TextDisplay` validates 1 to 5 components, a title of at most 45 characters and 4000 characters of text in total; modals with only `UserTextInput`s are validated as before.
+- Docs: Components V2 section in `docs/components.md`, `docs/gotchas.md` #13, and updated `context`, `models`, `errors`, `utils`, `index`.
 
 ## 0.2.0
 

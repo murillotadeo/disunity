@@ -70,6 +70,11 @@ class Interaction:
         self.resolved: None | dict = self.data.get("resolved", None)
         self.component_type: None | int = self.data.get("component_type", None)
         self.custom_id: None | str = self.data.get("custom_id", None)
+        #: Component name and arguments parsed from custom_id (see utils.make_custom_id).
+        self.component_name: str | None = None
+        self.custom_args: list[str] = []
+        if self.custom_id is not None:
+            self.component_name, self.custom_args = utils.parse_custom_id(self.custom_id)
         self.values: list = self.data.get("values", [])
         self.command_name: str | None = self.data.get("name", None)
 

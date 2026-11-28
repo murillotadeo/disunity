@@ -4,6 +4,43 @@ from . import __version__  # noqa: F401  (kept for backwards compatibility)
 
 CDN_URL = "https://cdn.discordapp.com"
 
+#: Separates the component name from its arguments in a custom_id.
+CUSTOM_ID_SEPARATOR = "-"
+#: Discord's limit for the length of a custom_id.
+CUSTOM_ID_MAX_LENGTH = 100
+
+
+def make_custom_id(name: str, *args) -> str:
+    """
+    Build a custom_id routed to the component called ``name``.
+
+    Every part is converted with ``str()`` and the parts are joined with
+    ``CUSTOM_ID_SEPARATOR``. Raises ``ValueError`` when ``name`` is empty, a
+    part contains the separator, or the result is longer than
+    ``CUSTOM_ID_MAX_LENGTH`` characters.
+    """
+    parts = [str(name), *(str(arg) for arg in args)]
+    if not parts[0]:
+        raise ValueError("custom_id name must not be empty")
+    for part in parts:
+        if CUSTOM_ID_SEPARATOR in part:
+            raise ValueError(
+                f"custom_id part {part!r} must not contain {CUSTOM_ID_SEPARATOR!r}"
+            )
+    custom_id = CUSTOM_ID_SEPARATOR.join(parts)
+    if len(custom_id) > CUSTOM_ID_MAX_LENGTH:
+        raise ValueError(
+            f"custom_id is {len(custom_id)} characters long, "
+            f"the maximum is {CUSTOM_ID_MAX_LENGTH}"
+        )
+    return custom_id
+
+
+def parse_custom_id(custom_id: str) -> tuple[str, list[str]]:
+    """Split a custom_id into ``(name, args)``. The inverse of ``make_custom_id``."""
+    name, *args = str(custom_id).split(CUSTOM_ID_SEPARATOR)
+    return name, args
+
 
 class InteractionTypes(IntEnum):
     PING = 1
@@ -36,6 +73,22 @@ class ApplicationCommandOptionTypes(IntEnum):
     MENTIONABLE = 9
     NUMBER = 10
     ATTACHMENT = 11
+
+
+class ChannelTypes(IntEnum):
+    GUILD_TEXT = 0
+    DM = 1
+    GUILD_VOICE = 2
+    GROUP_DM = 3
+    GUILD_CATEGORY = 4
+    GUILD_ANNOUNCEMENT = 5
+    ANNOUNCEMENT_THREAD = 10
+    PUBLIC_THREAD = 11
+    PRIVATE_THREAD = 12
+    GUILD_STAGE_VOICE = 13
+    GUILD_DIRECTORY = 14
+    GUILD_FORUM = 15
+    GUILD_MEDIA = 16
 
 
 class MessageFlags(IntEnum):

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import inspect
 
+from . import utils
 from .identifiers import (
     Autocomplete,
     Command,
@@ -88,9 +89,10 @@ class Package:
             the component stops working and replies "This component has timed
             out." 0 (default) means it never times out.
         """
-        if "-" in name:
+        if utils.CUSTOM_ID_SEPARATOR in name:
             raise ValueError(
-                f"Component name {name!r} must not contain '-', it is the custom_id separator"
+                f"Component name {name!r} must not contain {utils.CUSTOM_ID_SEPARATOR!r}, "
+                "it is the custom_id separator"
             )
         return _mark(
             "__component__",

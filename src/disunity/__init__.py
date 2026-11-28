@@ -6,6 +6,7 @@ from .identifiers import SubOption
 from .models import Attachment, Message
 from .package import Package
 from .server import DisunityServer
+from .utils import make_custom_id
 
 __all__ = [
     "__version__",
@@ -15,5 +16,6 @@ __all__ = [
     "Message",
     "Package",
     "SubOption",
+    "make_custom_id",
     "utils",
 ]

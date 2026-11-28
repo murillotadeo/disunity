@@ -56,6 +56,9 @@ class DisunityServer(quart.Quart):
     max_rate_limit_wait: float = 30.0
     #: Total timeout for a single outgoing HTTP request, in seconds.
     http_timeout: float = 60.0
+    #: Sent (ephemeral) to the user when a handler raised and ``error_handler``
+    #: swallowed the exception. ``None`` disables the message.
+    error_message: str | None = "Something went wrong. Please try again later."
 
     def __init__(
         self,
@@ -322,7 +325,7 @@ class DisunityServer(quart.Quart):
             handler = self._resolve_command(received.get("data") or {})
         elif interaction_type in (IT.MESSAGE_COMPONENT, IT.MODAL_SUBMIT):
             custom_id = str((received.get("data") or {}).get("custom_id", ""))
-            name = custom_id.split("-")[0]
+            name, _ = utils.parse_custom_id(custom_id)
             handler = self.__cache.components.get(name)
             if handler is None:
                 raise errors.ComponentNotFound(name)
@@ -351,9 +354,11 @@ class DisunityServer(quart.Quart):
             self._spawn(self._run_deferred(handler, ctx))
             return self._deferred_response(received, handler.ephemeral)
 
-        response = await self._invoke(handler, ctx)
+        response, exc = await self._invoke(handler, ctx)
         self._warn_if_late(ctx, "response")
         self._spawn(self._after_interaction(ctx))
+        if exc is not None:
+            return self._error_response()
         if not isinstance(response, dict):
             log.warning(
                 "Handler %r returned %r instead of an interaction response; "
@@ -390,7 +395,7 @@ class DisunityServer(quart.Quart):
         if autocomplete is None:
             raise errors.AutocompleteNotFound(ctx.command_name)
 
-        choices = await self._invoke(autocomplete, ctx)
+        choices, _ = await self._invoke(autocomplete, ctx)
         if not isinstance(choices, list):
             choices = []
         return {
@@ -442,16 +447,40 @@ class DisunityServer(quart.Quart):
         # interaction as failed. Kept for compatibility.
         return {"type": CB.PONG}
 
-    async def _invoke(self, handler, ctx: Context):
+    async def _invoke(self, handler, ctx: Context) -> tuple[Any, Exception | None]:
+        """
+        Run a handler. Returns ``(result, exception)``; ``exception`` is set when
+        the handler raised and ``error_handler`` swallowed it (result is then
+        None). If ``error_handler`` re-raises, so does this.
+        """
         try:
-            return await handler(ctx)
+            return await handler(ctx), None
         except Exception as exc:  # pylint: disable=broad-except
             self.error_handler(exc)
+            return None, exc
+
+    def _error_response(self) -> dict | None:
+        if self.error_message is None:
             return None
+        return {
+            "type": CB.CHANNEL_MESSAGE_WITH_SOURCE,
+            "data": {"content": self.error_message, "flags": EPHEMERAL},
+        }
 
     async def _run_deferred(self, handler, ctx: Context):
         try:
-            await self._invoke(handler, ctx)
+            _, exc = await self._invoke(handler, ctx)
+            if (
+                exc is not None
+                and self.error_message is not None
+                and not _is_dead_token_error(exc)
+            ):
+                try:
+                    await ctx.followup(self.error_message, ephemeral=True)
+                except Exception:  # pylint: disable=broad-except
+                    log.exception(
+                        "Could not send the error message for interaction %s", ctx.id
+                    )
         finally:
             await self._after_interaction(ctx)
 
@@ -472,6 +501,15 @@ class DisunityServer(quart.Quart):
         self.__background_tasks.discard(task)
         if not task.cancelled() and task.exception() is not None:
             log.error("Unhandled exception in background interaction task", exc_info=task.exception())
+
+
+def _is_dead_token_error(exc: Exception) -> bool:
+    """True when the interaction token is unusable, so no followup can be sent."""
+    from .models.message import ExpiredInteractionError
+
+    if isinstance(exc, ExpiredInteractionError):
+        return True
+    return isinstance(exc, errors.HTTPRequestError) and exc.code in (10015, 50027)
 
 
 def _request_body(payload, files) -> dict:

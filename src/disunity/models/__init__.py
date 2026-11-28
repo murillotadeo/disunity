@@ -14,3 +14,6 @@ from .member import Member
 from .message import Message
 from .user import User
 from .attachment import Attachment
+from .channel import Channel
+from .resolved_attachment import ResolvedAttachment
+from .role import Role

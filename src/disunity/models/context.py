@@ -6,9 +6,14 @@ import time
 
 from .. import embed, errors, utils
 from .attachment import Attachment
+from .channel import Channel
 from .components import ActionRow, Modal
 from .interaction import Interaction
+from .member import Member
 from .message import Message
+from .resolved_attachment import ResolvedAttachment
+from .role import Role
+from .user import User
 
 log = logging.getLogger(__name__)
 
@@ -50,6 +55,26 @@ def _as_list(value, cls) -> list:
     return [v for v in value if isinstance(v, cls)]
 
 
+def _attachment_entries(attachments: list[Attachment]) -> list[dict]:
+    """Attachment metadata for a message body; ids match the uploaded files."""
+    entries = []
+    for i, att in enumerate(attachments):
+        entry = {"id": i, "filename": att.filename}
+        if att.description is not None:
+            entry["description"] = att.description
+        entries.append(entry)
+    return entries
+
+
+def _attachment_files(attachments: list[Attachment]) -> list[dict] | None:
+    if not attachments:
+        return None
+    return [
+        {"id": i, "filename": att.filename, "content": att.content}
+        for i, att in enumerate(attachments)
+    ]
+
+
 class Context(Interaction):
     def __init__(self, app, received: dict):
         super().__init__(received)
@@ -61,6 +86,10 @@ class Context(Interaction):
         group, sub, leaf = split_sub_command(self.data.get("options"))
         self.sub_command_group: str | None = group
         self.sub_command: str | None = sub
+        #: Id of the targeted user/message (user and message context menu commands).
+        self.target_id: int | None = (
+            int(self.data["target_id"]) if self.data.get("target_id") else None
+        )
         self.options: dict = {}
         #: Name of the option being typed in (autocomplete only).
         self.focused_option: str | None = None
@@ -165,25 +194,15 @@ class Context(Interaction):
             "content": str(content) if content is not None else "",
             "embeds": [e.as_dict() for e in _as_list(embeds, embed.Embed)],
             "components": [row.to_dict() for row in _as_list(components, ActionRow)],
-            "attachments": [],
+            "attachments": _attachment_entries(attachments),
         }
-        for i, att in enumerate(attachments):
-            entry = {"id": i, "filename": att.filename}
-            if att.description is not None:
-                entry["description"] = att.description
-            message_body["attachments"].append(entry)
 
         if ephemeral:
             message_body["flags"] = utils.MessageFlags.EPHEMERAL
         if allowed_mentions is not None:
             message_body["allowed_mentions"] = allowed_mentions
 
-        files = None
-        if attachments:
-            files = [
-                {"id": i, "filename": att.filename, "content": att.content}
-                for i, att in enumerate(attachments)
-            ]
+        files = _attachment_files(attachments)
 
         maybe_message = await self._webhook_request(
             "POST",
@@ -193,6 +212,124 @@ class Context(Interaction):
         )
 
         return Message(maybe_message, self._app, self.token)
+
+    async def edit_original(
+        self,
+        content: None | str = None,
+        embeds: list[embed.Embed] | embed.Embed | None = None,
+        components: list[ActionRow] | ActionRow | None = None,
+        attachments: list[Attachment] | Attachment | None = None,
+        allowed_mentions: dict | None = None,
+    ) -> Message:
+        """
+        Edits the original interaction response (the deferred response or the
+        message sent with ``callback``).
+
+        Only the fields that are given (not ``None``) are sent, everything else
+        is left untouched. Pass ``components=[]`` to remove all components.
+        Retries Unknown Webhook like ``followup``.
+
+        Raises ``errors.InvalidMethodUse`` if the interaction hasn't been acked.
+        """
+
+        if not self.acked:
+            raise errors.InvalidMethodUse(
+                "Cannot edit the original response of an interaction that hasn't been acked"
+            )
+
+        body: dict = {}
+        if content is not None:
+            body["content"] = str(content)
+        if embeds is not None:
+            body["embeds"] = [e.as_dict() for e in _as_list(embeds, embed.Embed)]
+        if components is not None:
+            body["components"] = [row.to_dict() for row in _as_list(components, ActionRow)]
+        files = None
+        if attachments is not None:
+            attachments = _as_list(attachments, Attachment)
+            body["attachments"] = _attachment_entries(attachments)
+            files = _attachment_files(attachments)
+        if allowed_mentions is not None:
+            body["allowed_mentions"] = allowed_mentions
+
+        raw = await self._webhook_request(
+            "PATCH", self._original_url(), payload=body, files=files
+        )
+        return Message(raw, self._app, self.token)
+
+    async def get_original(self) -> Message:
+        """Fetches the original interaction response."""
+        raw = await self._webhook_request("GET", self._original_url())
+        return Message(raw, self._app, self.token)
+
+    async def delete_original(self) -> None:
+        """Deletes the original interaction response."""
+        await self._webhook_request("DELETE", self._original_url())
+
+    def _original_url(self) -> str:
+        return f"webhooks/{self._app.config['CLIENT_ID']}/{self.token}/messages/@original"
+
+    # ------------------------------------------------------------ resolved data
+
+    def _option_id(self, option_name: str) -> str | None:
+        value = self.options.get(option_name)
+        return None if value is None else str(value)
+
+    def _resolved(self, kind: str, key: str | None) -> dict | None:
+        if key is None:
+            return None
+        found = ((self.resolved or {}).get(kind) or {}).get(key)
+        return found if isinstance(found, dict) else None
+
+    def _user_by_id(self, key: str | None) -> User | None:
+        raw = self._resolved("users", key)
+        return User(raw) if raw is not None else None
+
+    def _member_by_id(self, key: str | None) -> Member | None:
+        raw = self._resolved("members", key)
+        user = self._resolved("users", key)
+        if raw is None or user is None:
+            return None
+        return Member({**raw, "user": user}, self.guild_id)
+
+    def get_user(self, option_name: str) -> User | None:
+        """The resolved user of a user/mentionable option, None if it isn't one."""
+        return self._user_by_id(self._option_id(option_name))
+
+    def get_member(self, option_name: str) -> Member | None:
+        """The resolved guild member of a user/mentionable option, None if unavailable."""
+        return self._member_by_id(self._option_id(option_name))
+
+    def get_role(self, option_name: str) -> Role | None:
+        """The resolved role of a role/mentionable option."""
+        raw = self._resolved("roles", self._option_id(option_name))
+        return Role(raw) if raw is not None else None
+
+    def get_channel(self, option_name: str) -> Channel | None:
+        """The resolved (partial) channel of a channel option."""
+        raw = self._resolved("channels", self._option_id(option_name))
+        return Channel(raw) if raw is not None else None
+
+    def get_attachment(self, option_name: str) -> ResolvedAttachment | None:
+        """The resolved attachment (uploaded by the user) of an attachment option."""
+        raw = self._resolved("attachments", self._option_id(option_name))
+        return ResolvedAttachment(raw) if raw is not None else None
+
+    def get_target_user(self) -> User | None:
+        """The targeted user of a user context menu command."""
+        return self._user_by_id(self._target_key())
+
+    def get_target_member(self) -> Member | None:
+        """The targeted guild member of a user context menu command."""
+        return self._member_by_id(self._target_key())
+
+    def get_target_message(self) -> Message | None:
+        """The targeted message of a message context menu command."""
+        raw = self._resolved("messages", self._target_key())
+        return Message(raw, self._app, self.token) if raw is not None else None
+
+    def _target_key(self) -> str | None:
+        return None if self.target_id is None else str(self.target_id)
 
     async def _webhook_request(self, method: str, url: str, **kwargs):
         """make_https_request with the Unknown Webhook retry described in followup()."""

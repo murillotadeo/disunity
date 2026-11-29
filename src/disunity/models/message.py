@@ -1,7 +1,16 @@
 from __future__ import annotations
 
-from .. import errors
+from .. import errors, utils
 from ..embed import Embed
+from ._v2 import (
+    build_message_components,
+    check_v2_fields,
+    clear_legacy_fields,
+    has_layout,
+    normalize,
+    require_components,
+    v2_flags,
+)
 from .components import ActionRow
 from .user import User
 
@@ -32,10 +41,17 @@ class Message:
         self.embeds: list[dict] = raw_message.get("embeds") or []
         self.attachments: list[dict] = raw_message.get("attachments") or []
         self.content: str = raw_message.get("content") or ""
+        self.flags: int = raw_message.get("flags") or 0
         self.interaction_token: str | None = token
+
+    @property
+    def is_components_v2(self) -> bool:
+        """Whether the message uses Components V2 (the IS_COMPONENTS_V2 flag is set)."""
+        return bool(self.flags & utils.MessageFlags.IS_COMPONENTS_V2)
 
     def remake(self, new_raw):
         self.raw = new_raw
+        self.flags = new_raw.get("flags") or 0
         self.content = new_raw.get("content") or ""
         self.embeds = new_raw.get("embeds") or []
         self.components = new_raw.get("components") or []
@@ -62,13 +78,43 @@ class Message:
 
         return body
 
+    def _build_edit_body_for(self, content, embeds, components, components_v2: bool) -> dict:
+        """The edit body, in Components V2 mode when the message or the call requires it."""
+        if components is not None:
+            # Read more than once below, so a one-shot iterable is consumed here.
+            components = normalize(components)
+        nothing_given = content is None and embeds is None and components is None
+        if nothing_given and not components_v2:
+            # Same as before V2 existed: an edit without changes sends no request.
+            return {}
+        if not (components_v2 or self.is_components_v2 or has_layout(components)):
+            return self._build_edit_body(content, embeds, components)
+
+        where = "Message edit"
+        check_v2_fields(content, embeds, where)
+        body: dict = {}
+        if components is not None:
+            body["components"], _ = build_message_components(
+                components, force_v2=True, where=where
+            )
+            require_components(
+                body["components"], where, converting=not self.is_components_v2
+            )
+        elif not self.is_components_v2:
+            require_components([], where, converting=True)
+        body["flags"] = v2_flags(keep=self.flags & utils.MessageFlags.SUPPRESS_EMBEDS)
+        if not self.is_components_v2:
+            clear_legacy_fields(body)
+        return body
+
     async def edit_as_webhook(
         self,
         content: None | str = None,
         embeds: None | list[Embed] | Embed = None,
         components: None | list[ActionRow] | ActionRow = None,
+        components_v2: bool = False,
     ) -> Message:
-        body = self._build_edit_body(content, embeds, components)
+        body = self._build_edit_body_for(content, embeds, components, components_v2)
         if not body:
             return self
 
@@ -92,11 +138,12 @@ class Message:
         content: None | str = None,
         embeds: None | list[Embed] | Embed = None,
         components: None | list[ActionRow] | ActionRow = None,
+        components_v2: bool = False,
     ) -> Message:
         if self.server.config["BOT_TOKEN"] is None:
             raise MissingTokenError("Message.edit_as_bot")
 
-        body = self._build_edit_body(content, embeds, components)
+        body = self._build_edit_body_for(content, embeds, components, components_v2)
         if not body:
             return self
 

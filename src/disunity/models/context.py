@@ -5,6 +5,16 @@ import logging
 import time
 
 from .. import embed, errors, utils
+from ._v2 import (
+    attachment_refs,
+    build_message_components,
+    check_v2_fields,
+    clear_legacy_fields,
+    has_layout,
+    normalize,
+    require_components,
+    v2_flags,
+)
 from .attachment import Attachment
 from .channel import Channel
 from .components import ActionRow, Modal
@@ -82,6 +92,13 @@ class Context(Interaction):
         self.acked: bool = False
         #: Unix time at which the deferred response was handed to Discord.
         self.deferred_at: float | None = None
+        #: Whether the original response is a Components V2 message. For a component
+        #: (or a modal submitted from a message) it starts as the flag of that message,
+        #: which an UPDATE_MESSAGE / deferred update edits.
+        message_flags = (self.raw.get("message") or {}).get("flags") or 0
+        #: Whether the message a component/modal came from is a Components V2 message.
+        self._message_is_v2: bool = bool(message_flags & utils.MessageFlags.IS_COMPONENTS_V2)
+        self._original_is_v2: bool = self._message_is_v2
 
         group, sub, leaf = split_sub_command(self.data.get("options"))
         self.sub_command_group: str | None = group
@@ -112,6 +129,7 @@ class Context(Interaction):
         ephemeral: bool = False,
         response_type: int = utils.InteractionCallbackTypes.CHANNEL_MESSAGE_WITH_SOURCE,
         allowed_mentions: dict | None = None,
+        components_v2: bool = False,
     ) -> dict:
         """
         Creates the first interation response.
@@ -131,14 +149,57 @@ class Context(Interaction):
             Callback interaction type
         allowed_mentions: dict
             Discord allowed mentions object
+        components_v2: bool
+            Send the message as a Components V2 message. Done automatically when
+            ``components`` contains a V2 layout component (TextDisplay, Section,
+            Container, ...), and when updating a message that already is V2.
+            ``content`` and ``embeds`` can't be used then.
         """
+
+        components = normalize(components)
+        force_v2 = components_v2
+        updating = response_type == utils.InteractionCallbackTypes.UPDATE_MESSAGE
+        updated_is_v2 = updating and self._message_is_v2
+        if updated_is_v2:
+            # The flag can't be removed from an existing message.
+            force_v2 = True
+        built, is_v2 = build_message_components(
+            components, force_v2=force_v2, where="callback"
+        )
+        if is_v2:
+            check_v2_fields(content, embeds, "callback")
+            if response_type == utils.InteractionCallbackTypes.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE:
+                raise errors.ComponentsV2Error(
+                    "callback: a deferred channel message can't be a Components V2 message; "
+                    "defer and create the message with edit_original instead"
+                )
+            require_components(built, "callback")
+            if not updating and attachment_refs(components):
+                # An UPDATE_MESSAGE may reference attachments the message already has.
+                raise errors.ComponentsV2Error(
+                    "callback: can't upload files, use followup or edit_original "
+                    "for components that reference attachments"
+                )
+            data: dict = {"components": built, "flags": v2_flags(ephemeral=ephemeral)}
+            if updating and not updated_is_v2:
+                # Converting a legacy message, same rule as Message edits.
+                clear_legacy_fields(data)
+            if allowed_mentions is not None:
+                data["allowed_mentions"] = allowed_mentions
+            if response_type in (
+                utils.InteractionCallbackTypes.CHANNEL_MESSAGE_WITH_SOURCE,
+                utils.InteractionCallbackTypes.UPDATE_MESSAGE,
+            ):
+                self._original_is_v2 = True
+            self.acked = True
+            return {"type": response_type, "data": data}
 
         message_body = {
             "type": response_type,
             "data": {
                 "content": str(content) if content is not None else "",
                 "embeds": [e.as_dict() for e in _as_list(embeds, embed.Embed)],
-                "components": [row.to_dict() for row in _as_list(components, ActionRow)],
+                "components": built,
             },
         }
 
@@ -147,6 +208,12 @@ class Context(Interaction):
         if allowed_mentions is not None:
             message_body["data"]["allowed_mentions"] = allowed_mentions
 
+        if response_type in (
+            utils.InteractionCallbackTypes.CHANNEL_MESSAGE_WITH_SOURCE,
+            utils.InteractionCallbackTypes.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE,
+        ):
+            # A new legacy message is now the original response.
+            self._original_is_v2 = False
         self.acked = True
         return message_body
 
@@ -158,6 +225,7 @@ class Context(Interaction):
         attachments: list[Attachment] | Attachment | None = None,
         ephemeral: bool = False,
         allowed_mentions: dict | None = None,
+        components_v2: bool = False,
     ) -> Message:
         """
         Used to create a follow up response to an already acked interaction.
@@ -181,6 +249,11 @@ class Context(Interaction):
             Will the message show publically or privately
         allowed_mentions: dict
             Discord allowed mentions object
+        components_v2: bool
+            Send the message as a Components V2 message. Done automatically when
+            ``components`` contains a V2 layout component. ``content`` and
+            ``embeds`` can't be used then, and every ``attachment://`` reference
+            must match one of ``attachments``.
         """
 
         if not self.acked:
@@ -189,16 +262,29 @@ class Context(Interaction):
             )
 
         attachments = _as_list(attachments, Attachment)
+        components = normalize(components)
 
-        message_body = {
-            "content": str(content) if content is not None else "",
-            "embeds": [e.as_dict() for e in _as_list(embeds, embed.Embed)],
-            "components": [row.to_dict() for row in _as_list(components, ActionRow)],
-            "attachments": _attachment_entries(attachments),
-        }
-
-        if ephemeral:
-            message_body["flags"] = utils.MessageFlags.EPHEMERAL
+        built, is_v2 = build_message_components(
+            components, force_v2=components_v2, where="followup"
+        )
+        if is_v2:
+            check_v2_fields(content, embeds, "followup")
+            require_components(built, "followup")
+            self._check_attachment_refs(components, attachments, "followup")
+            message_body = {
+                "components": built,
+                "attachments": _attachment_entries(attachments),
+                "flags": v2_flags(ephemeral=ephemeral),
+            }
+        else:
+            message_body = {
+                "content": str(content) if content is not None else "",
+                "embeds": [e.as_dict() for e in _as_list(embeds, embed.Embed)],
+                "components": built,
+                "attachments": _attachment_entries(attachments),
+            }
+            if ephemeral:
+                message_body["flags"] = utils.MessageFlags.EPHEMERAL
         if allowed_mentions is not None:
             message_body["allowed_mentions"] = allowed_mentions
 
@@ -220,6 +306,7 @@ class Context(Interaction):
         components: list[ActionRow] | ActionRow | None = None,
         attachments: list[Attachment] | Attachment | None = None,
         allowed_mentions: dict | None = None,
+        components_v2: bool = False,
     ) -> Message:
         """
         Edits the original interaction response (the deferred response or the
@@ -229,6 +316,12 @@ class Context(Interaction):
         is left untouched. Pass ``components=[]`` to remove all components.
         Retries Unknown Webhook like ``followup``.
 
+        The edit is a Components V2 edit when ``components`` contains a V2 layout
+        component, when ``components_v2`` is set, or when the original response is
+        already a V2 message (the flag can't be removed). ``content`` and ``embeds``
+        can't be used then. When ``attachments`` is given, every ``attachment://``
+        reference must match one of them (it is the full final list).
+
         Raises ``errors.InvalidMethodUse`` if the interaction hasn't been acked.
         """
 
@@ -237,16 +330,39 @@ class Context(Interaction):
                 "Cannot edit the original response of an interaction that hasn't been acked"
             )
 
-        body: dict = {}
-        if content is not None:
-            body["content"] = str(content)
-        if embeds is not None:
-            body["embeds"] = [e.as_dict() for e in _as_list(embeds, embed.Embed)]
         if components is not None:
-            body["components"] = [row.to_dict() for row in _as_list(components, ActionRow)]
+            components = normalize(components)
+        is_v2 = components_v2 or self._original_is_v2 or has_layout(components)
+
+        body: dict = {}
+        if is_v2:
+            check_v2_fields(content, embeds, "edit_original")
+            if components is not None:
+                body["components"], _ = build_message_components(
+                    components, force_v2=True, where="edit_original"
+                )
+                require_components(
+                    body["components"], "edit_original", converting=not self._original_is_v2
+                )
+            elif not self._original_is_v2:
+                require_components([], "edit_original", converting=True)
+            body["flags"] = v2_flags()
+            if not self._original_is_v2:
+                clear_legacy_fields(body)
+        else:
+            if content is not None:
+                body["content"] = str(content)
+            if embeds is not None:
+                body["embeds"] = [e.as_dict() for e in _as_list(embeds, embed.Embed)]
+            if components is not None:
+                body["components"], _ = build_message_components(
+                    components, force_v2=False, where="edit_original"
+                )
         files = None
         if attachments is not None:
             attachments = _as_list(attachments, Attachment)
+            if is_v2:
+                self._check_attachment_refs(components, attachments, "edit_original")
             body["attachments"] = _attachment_entries(attachments)
             files = _attachment_files(attachments)
         if allowed_mentions is not None:
@@ -255,7 +371,19 @@ class Context(Interaction):
         raw = await self._webhook_request(
             "PATCH", self._original_url(), payload=body, files=files
         )
-        return Message(raw, self._app, self.token)
+        message = Message(raw, self._app, self.token)
+        if is_v2 or message.is_components_v2:
+            self._original_is_v2 = True
+        return message
+
+    @staticmethod
+    def _check_attachment_refs(components, attachments: list[Attachment], where: str) -> None:
+        missing = attachment_refs(components) - {att.filename for att in attachments}
+        if missing:
+            raise errors.ComponentsV2Error(
+                f"{where}: components reference attachments that were not passed: "
+                + ", ".join(sorted(missing))
+            )
 
     async def get_original(self) -> Message:
         """Fetches the original interaction response."""

@@ -3,7 +3,7 @@
 **Source:** [src/disunity/utils.py](src/disunity/utils.py). Exported as `disunity.utils`.
 
 ## `__version__`
-Re-exported from `disunity.__version__` (`"0.2.0"`, [src/disunity/__init__.py:1](src/disunity/__init__.py:1)) at
+Re-exported from `disunity.__version__` (`"0.3.0"`, [src/disunity/__init__.py:1](src/disunity/__init__.py:1)) at
 [utils.py:3](src/disunity/utils.py:3). Both give the installed version.
 
 ## `CDN_URL`
@@ -74,24 +74,28 @@ Discord channel `type` values (compare with `Channel.type`): `GUILD_TEXT=0`, `DM
 
 ## `MessageFlags(IntEnum)`
 **Source:** [utils.py:94](src/disunity/utils.py:94)
-`EPHEMERAL = 64`.
+Message flag bits: `SUPPRESS_EMBEDS = 4`, `EPHEMERAL = 64`, `IS_COMPONENTS_V2 = 1 << 15` (`32768`).
+`IS_COMPONENTS_V2` is set by disunity when a message is a [Components V2](components.md#components-v2)
+message (see `ctx.callback` / `followup` / `edit_original` in [context.md](context.md)) and read through
+`Message.is_components_v2`. It can't be removed from a message once set. `SUPPRESS_EMBEDS` is preserved
+when disunity edits a V2 message.
 
 ## `DefaultAvatars(Enum)`
-**Source:** [utils.py:98](src/disunity/utils.py:98)
+**Source:** [utils.py:100](src/disunity/utils.py:100)
 `blurple=0`, `grey=1`, `gray=1`, `green=2`, `orange=3`, `red=4`, `pink=5`. `__str__` returns the name.
 
 ## `default_avatar_index(uid, discriminator=0) -> int`
-**Source:** [utils.py:111](src/disunity/utils.py:111)
+**Source:** [utils.py:113](src/disunity/utils.py:113)
 Default avatar index: `(uid >> 22) % 6` for the new username system (discriminator `0`), else
 `discriminator % 5` for legacy users.
 
 ## `return_avatar_as_cdn(avatar, uid, discriminator=0) -> str`
-**Source:** [utils.py:123](src/disunity/utils.py:123)
+**Source:** [utils.py:125](src/disunity/utils.py:125)
 - With an `avatar` hash: `https://cdn.discordapp.com/avatars/{uid}/{avatar}.{gif|png}?size=1024`
   (`gif` when the hash starts with `a_`).
 - Without: `…/embed/avatars/{default_avatar_index(uid, discriminator)}.png`.
 
 ## `return_member_avatar_as_cdn(avatar, guild_id, uid) -> str`
-**Source:** [utils.py:130](src/disunity/utils.py:130)
+**Source:** [utils.py:132](src/disunity/utils.py:132)
 `https://cdn.discordapp.com/guilds/{guild_id}/users/{uid}/avatars/{avatar}.{gif|png}?size=1024`.
 Used by `Member.server_avatar_url`; `return_avatar_as_cdn` by `User.avatar_url`.

@@ -7,6 +7,10 @@ class InvalidMethodUse(DisunityError):
         super().__init__(reason)
 
 
+class ComponentsV2Error(DisunityError, ValueError):
+    """Invalid Components V2 layout or an invalid mix of V2 and legacy message fields."""
+
+
 class CommandNotFound(DisunityError):
     def __init__(self, command):
         super().__init__(f"Command with name {command} could not be found")

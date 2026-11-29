@@ -127,7 +127,7 @@ One-time setup:
 
 ## 0.3.0
 
-Unreleased. Nothing breaking: legacy messages, components and modals produce exactly the same payloads as in 0.2.0. Components V2 was tested live on Discord (2026-11-29) except for what `docs/gotchas.md` #13 lists as unverified.
+Nothing breaking: legacy messages, components and modals produce exactly the same payloads as in 0.2.0. Components V2 was tested live on Discord (2026-11-29) except for what `docs/gotchas.md` #13 lists as unverified.
 
 ### Added
 - Components V2 layout components (`disunity.models`): `TextDisplay`, `Section`, `Thumbnail`, `MediaGallery` / `MediaGalleryItem`, `File`, `Separator` / `SeparatorSpacing`, `Container`, all with an optional `id`. Media accepts a URL or an `Attachment` (sent as `attachment://<filename>`); `File` only supports `attachment://`.

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from .. import errors
+from ..utils import MessageFlags
 from .components import (
+    ATTACHMENT_PREFIX,
     ActionRow,
     Container,
     File,
@@ -26,7 +28,6 @@ _NEVER_TOP_LEVEL = (Thumbnail, Label, MediaGalleryItem, SelectDefaultValue)
 
 #: Total components in a message, nested ones included.
 MAX_TOTAL_COMPONENTS = 40
-ATTACHMENT_PREFIX = "attachment://"
 
 
 def normalize(components) -> list:
@@ -43,9 +44,37 @@ def has_layout(components) -> bool:
     return any(isinstance(c, V2_LAYOUT) for c in normalize(components))
 
 
+def v2_flags(*, ephemeral: bool = False, keep: int = 0) -> int:
+    """Message flags of a Components V2 message; ``keep`` carries over flags to preserve."""
+    flags = MessageFlags.IS_COMPONENTS_V2 | keep
+    if ephemeral:
+        flags |= MessageFlags.EPHEMERAL
+    return int(flags)
+
+
+def clear_legacy_fields(body: dict) -> None:
+    """
+    Clear the content and embeds of a legacy message that is converted to Components V2.
+
+    Discord rejects setting the flag while they are present (verified live; content
+    null + embeds [] is accepted, also on an empty deferred response).
+    """
+    body["content"] = None
+    body["embeds"] = []
+
+
+def require_components(built: list, where: str, *, converting: bool = False) -> None:
+    """A Components V2 message can't be empty; ``built`` is the serialised component list."""
+    if not built:
+        detail = " when converting a message to Components V2" if converting else ""
+        raise errors.ComponentsV2Error(
+            f"{where}: a Components V2 message needs at least one component{detail}"
+        )
+
+
 def check_v2_fields(content, embeds, where: str) -> None:
     """Content and embeds can't be combined with Components V2."""
-    if content is not None:
+    if content is not None and content != "":
         raise errors.ComponentsV2Error(
             f"{where}: content can't be used with Components V2; put text in a TextDisplay"
         )

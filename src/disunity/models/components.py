@@ -350,6 +350,10 @@ class SeparatorSpacing:
     LARGE = 2
 
 
+#: Prefix of the urls that point at an attachment uploaded with the message.
+ATTACHMENT_PREFIX = "attachment://"
+
+
 def _fail(message: str):
     raise errors.ComponentsV2Error(message)
 
@@ -366,14 +370,20 @@ def _check_value_counts(owner: str, min_values: int | None, max_values: int | No
         _fail(f"{owner} max_values must be between 1 and 25, got {max_values}")
 
 
-def _media(owner: str, source: str | Attachment) -> dict:
-    """An unfurled media item for a URL or an Attachment (referenced as attachment://)."""
+def _check_media(owner: str, source: str | Attachment) -> str | Attachment:
+    """Validate a media source (a URL or an Attachment), returning it unchanged."""
     if isinstance(source, Attachment):
         if not source.filename:
             _fail(f"{owner} media attachment has no filename")
-        return {"url": "attachment://" + source.filename}
-    if not isinstance(source, str) or not source:
+    elif not isinstance(source, str) or not source:
         _fail(f"{owner} media must be a non-empty URL or an Attachment")
+    return source
+
+
+def _media_dict(source: str | Attachment) -> dict:
+    """An unfurled media item; an Attachment is resolved by its current filename."""
+    if isinstance(source, Attachment):
+        return {"url": ATTACHMENT_PREFIX + source.filename}
     return {"url": source}
 
 
@@ -442,15 +452,20 @@ class Thumbnail:
         spoiler: bool = False,
         id: int | None = None,
     ):
-        self.media = _media("Thumbnail", media)
+        self._source = _check_media("Thumbnail", media)
         _check_description("Thumbnail", description)
         _check_id("Thumbnail", id)
         self.description = description
         self.spoiler = spoiler
         self.id = id
 
+    @property
+    def media(self) -> dict:
+        """The unfurled media item, ``{"url": ...}``, resolved when read."""
+        return _media_dict(self._source)
+
     def to_dict(self) -> dict:
-        data: dict = {"type": ComponentTypes.THUMBNAIL, "media": dict(self.media)}
+        data: dict = {"type": ComponentTypes.THUMBNAIL, "media": self.media}
         if self.description is not None:
             data["description"] = self.description
         if self.spoiler:
@@ -481,13 +496,18 @@ class MediaGalleryItem:
         description: str | None = None,
         spoiler: bool = False,
     ):
-        self.media = _media("MediaGalleryItem", media)
+        self._source = _check_media("MediaGalleryItem", media)
         _check_description("MediaGalleryItem", description)
         self.description = description
         self.spoiler = spoiler
 
+    @property
+    def media(self) -> dict:
+        """The unfurled media item, ``{"url": ...}``, resolved when read."""
+        return _media_dict(self._source)
+
     def to_dict(self) -> dict:
-        data: dict = {"media": dict(self.media)}
+        data: dict = {"media": self.media}
         if self.description is not None:
             data["description"] = self.description
         if self.spoiler:
@@ -501,13 +521,21 @@ class MediaGallery:
 
     Parameters
     ----------
-    items : list[MediaGalleryItem | str | Attachment]
+    items : list[MediaGalleryItem | str | Attachment] | MediaGalleryItem | str | Attachment
         1 to 10 items. A bare URL or Attachment is wrapped in a MediaGalleryItem.
+        A single item may be passed without a list.
     id : int | None
         Optional component id, unique within the message.
     """
 
-    def __init__(self, items: list[MediaGalleryItem | str | Attachment], *, id: int | None = None):
+    def __init__(
+        self,
+        items: list[MediaGalleryItem | str | Attachment] | MediaGalleryItem | str | Attachment,
+        *,
+        id: int | None = None,
+    ):
+        if isinstance(items, (str, Attachment, MediaGalleryItem)):
+            items = [items]
         built = [
             item if isinstance(item, MediaGalleryItem) else MediaGalleryItem(item)
             for item in items
@@ -547,11 +575,13 @@ class File:
     """
 
     def __init__(self, file: str | Attachment, *, spoiler: bool = False, id: int | None = None):
+        attachment = None
         if isinstance(file, Attachment):
+            attachment = file
             name = file.filename
         elif isinstance(file, str):
-            if file.startswith("attachment://"):
-                name = file[len("attachment://") :]
+            if file.startswith(ATTACHMENT_PREFIX):
+                name = file[len(ATTACHMENT_PREFIX) :]
             elif "://" in file:
                 _fail("File only supports attachment:// urls")
             else:
@@ -561,12 +591,19 @@ class File:
         if not name:
             _fail("File filename must not be empty")
         _check_id("File", id)
-        self.file = {"url": "attachment://" + name}
+        self._attachment = attachment
+        self._name = name
         self.spoiler = spoiler
         self.id = id
 
+    @property
+    def file(self) -> dict:
+        """The unfurled file item, ``{"url": "attachment://<filename>"}``, resolved when read."""
+        name = self._attachment.filename if self._attachment is not None else self._name
+        return {"url": ATTACHMENT_PREFIX + name}
+
     def to_dict(self) -> dict:
-        data: dict = {"type": ComponentTypes.FILE, "file": dict(self.file)}
+        data: dict = {"type": ComponentTypes.FILE, "file": self.file}
         if self.spoiler:
             data["spoiler"] = True
         if self.id is not None:
@@ -676,7 +713,8 @@ class Container:
     Parameters
     ----------
     components : list[ActionRow | TextDisplay | Section | MediaGallery | Separator | File | str]
-        The children. A bare str is wrapped in a TextDisplay.
+        The children (a single child may be passed without a list). A bare str is
+        wrapped in a TextDisplay.
     accent_color : int | None
         Color of the left border, 0x000000 to 0xFFFFFF.
     spoiler : bool
@@ -693,6 +731,8 @@ class Container:
         spoiler: bool = False,
         id: int | None = None,
     ):
+        if isinstance(components, (str, bytes)) or not isinstance(components, Iterable):
+            components = [components]
         built = []
         for comp in components:
             if isinstance(comp, str):

@@ -574,3 +574,46 @@ def test_container_child_count():
         Container([TextDisplay("x")] * 41)
     with pytest.raises(errors.ComponentsV2Error, match="1 to 40"):
         Container([])
+
+
+# ------------------------------------------------------------- review follow-ups
+
+
+def test_container_accepts_single_child():
+    assert Container("Hello").to_dict()["components"] == [TextDisplay("Hello").to_dict()]
+    assert len(Container(TextDisplay("x")).components) == 1
+    assert len(Container(Section("a", Thumbnail("u"))).components) == 1
+    assert len(Container(Separator()).components) == 1
+    assert len(Container(ActionRow([Button("a", "b")])).components) == 1
+    assert len(Container(["a", "b"]).components) == 2
+
+
+def test_media_gallery_accepts_single_item():
+    assert MediaGallery("a.png").to_dict()["items"] == [{"media": {"url": "a.png"}}]
+    assert len(MediaGallery(Attachment("a.png", b"")).items) == 1
+    assert len(MediaGallery(MediaGalleryItem("a.png")).items) == 1
+    assert len(MediaGallery(["a.png", "b.png"]).items) == 2
+
+
+def test_attachment_media_follows_renames():
+    from disunity.models._v2 import attachment_refs
+
+    att = Attachment("old.png", b"")
+    file = File(att)
+    item = MediaGalleryItem(att)
+    thumb = Thumbnail(att)
+    att.filename = "new.png"
+    assert file.file == {"url": "attachment://new.png"}
+    assert file.to_dict()["file"] == {"url": "attachment://new.png"}
+    assert item.media == {"url": "attachment://new.png"}
+    assert item.to_dict()["media"] == {"url": "attachment://new.png"}
+    assert thumb.media == {"url": "attachment://new.png"}
+    assert attachment_refs([file, MediaGallery([item]), Section("t", thumb)]) == {"new.png"}
+
+
+def test_string_media_unchanged():
+    assert File("doc.txt").file == {"url": "attachment://doc.txt"}
+    assert File("attachment://doc.txt").file == {"url": "attachment://doc.txt"}
+    assert Thumbnail("https://x/y.png").media == {"url": "https://x/y.png"}
+    with pytest.raises(errors.ComponentsV2Error):
+        MediaGalleryItem(Attachment("", b""))

@@ -5,7 +5,16 @@ import logging
 import time
 
 from .. import embed, errors, utils
-from ._v2 import attachment_refs, build_message_components, check_v2_fields, has_layout
+from ._v2 import (
+    attachment_refs,
+    build_message_components,
+    check_v2_fields,
+    clear_legacy_fields,
+    has_layout,
+    normalize,
+    require_components,
+    v2_flags,
+)
 from .attachment import Attachment
 from .channel import Channel
 from .components import ActionRow, Modal
@@ -87,7 +96,9 @@ class Context(Interaction):
         #: (or a modal submitted from a message) it starts as the flag of that message,
         #: which an UPDATE_MESSAGE / deferred update edits.
         message_flags = (self.raw.get("message") or {}).get("flags") or 0
-        self._original_is_v2: bool = bool(message_flags & utils.MessageFlags.IS_COMPONENTS_V2)
+        #: Whether the message a component/modal came from is a Components V2 message.
+        self._message_is_v2: bool = bool(message_flags & utils.MessageFlags.IS_COMPONENTS_V2)
+        self._original_is_v2: bool = self._message_is_v2
 
         group, sub, leaf = split_sub_command(self.data.get("options"))
         self.sub_command_group: str | None = group
@@ -145,17 +156,13 @@ class Context(Interaction):
             ``content`` and ``embeds`` can't be used then.
         """
 
+        components = normalize(components)
         force_v2 = components_v2
         updating = response_type == utils.InteractionCallbackTypes.UPDATE_MESSAGE
-        updated_is_v2 = False
-        if updating:
-            message = self.raw.get("message") or {}
-            updated_is_v2 = bool(
-                (message.get("flags") or 0) & utils.MessageFlags.IS_COMPONENTS_V2
-            )
-            if updated_is_v2:
-                # The flag can't be removed from an existing message.
-                force_v2 = True
+        updated_is_v2 = updating and self._message_is_v2
+        if updated_is_v2:
+            # The flag can't be removed from an existing message.
+            force_v2 = True
         built, is_v2 = build_message_components(
             components, force_v2=force_v2, where="callback"
         )
@@ -166,21 +173,17 @@ class Context(Interaction):
                     "callback: a deferred channel message can't be a Components V2 message; "
                     "defer and create the message with edit_original instead"
                 )
+            require_components(built, "callback")
             if not updating and attachment_refs(components):
                 # An UPDATE_MESSAGE may reference attachments the message already has.
                 raise errors.ComponentsV2Error(
                     "callback: can't upload files, use followup or edit_original "
                     "for components that reference attachments"
                 )
-            flags = utils.MessageFlags.IS_COMPONENTS_V2
-            if ephemeral:
-                flags |= utils.MessageFlags.EPHEMERAL
-            data: dict = {"components": built, "flags": int(flags)}
+            data: dict = {"components": built, "flags": v2_flags(ephemeral=ephemeral)}
             if updating and not updated_is_v2:
-                # Converting a legacy message, same rule as Message edits. UNVERIFIED: the
-                # docs give this rule for message edits, not for UPDATE_MESSAGE callbacks.
-                data["content"] = None
-                data["embeds"] = []
+                # Converting a legacy message, same rule as Message edits.
+                clear_legacy_fields(data)
             if allowed_mentions is not None:
                 data["allowed_mentions"] = allowed_mentions
             if response_type in (
@@ -205,7 +208,10 @@ class Context(Interaction):
         if allowed_mentions is not None:
             message_body["data"]["allowed_mentions"] = allowed_mentions
 
-        if response_type == utils.InteractionCallbackTypes.CHANNEL_MESSAGE_WITH_SOURCE:
+        if response_type in (
+            utils.InteractionCallbackTypes.CHANNEL_MESSAGE_WITH_SOURCE,
+            utils.InteractionCallbackTypes.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE,
+        ):
             # A new legacy message is now the original response.
             self._original_is_v2 = False
         self.acked = True
@@ -256,20 +262,19 @@ class Context(Interaction):
             )
 
         attachments = _as_list(attachments, Attachment)
+        components = normalize(components)
 
         built, is_v2 = build_message_components(
             components, force_v2=components_v2, where="followup"
         )
         if is_v2:
             check_v2_fields(content, embeds, "followup")
+            require_components(built, "followup")
             self._check_attachment_refs(components, attachments, "followup")
-            flags = utils.MessageFlags.IS_COMPONENTS_V2
-            if ephemeral:
-                flags |= utils.MessageFlags.EPHEMERAL
             message_body = {
                 "components": built,
                 "attachments": _attachment_entries(attachments),
-                "flags": int(flags),
+                "flags": v2_flags(ephemeral=ephemeral),
             }
         else:
             message_body = {
@@ -325,6 +330,8 @@ class Context(Interaction):
                 "Cannot edit the original response of an interaction that hasn't been acked"
             )
 
+        if components is not None:
+            components = normalize(components)
         is_v2 = components_v2 or self._original_is_v2 or has_layout(components)
 
         body: dict = {}
@@ -334,13 +341,14 @@ class Context(Interaction):
                 body["components"], _ = build_message_components(
                     components, force_v2=True, where="edit_original"
                 )
-            body["flags"] = int(utils.MessageFlags.IS_COMPONENTS_V2)
+                require_components(
+                    body["components"], "edit_original", converting=not self._original_is_v2
+                )
+            elif not self._original_is_v2:
+                require_components([], "edit_original", converting=True)
+            body["flags"] = v2_flags()
             if not self._original_is_v2:
-                # The original may be a legacy message with content or embeds: Discord rejects
-                # setting the flag while they are present (verified live; content null +
-                # embeds [] is accepted, also on an empty deferred response).
-                body["content"] = None
-                body["embeds"] = []
+                clear_legacy_fields(body)
         else:
             if content is not None:
                 body["content"] = str(content)

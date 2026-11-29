@@ -2,7 +2,15 @@ from __future__ import annotations
 
 from .. import errors, utils
 from ..embed import Embed
-from ._v2 import build_message_components, check_v2_fields, has_layout
+from ._v2 import (
+    build_message_components,
+    check_v2_fields,
+    clear_legacy_fields,
+    has_layout,
+    normalize,
+    require_components,
+    v2_flags,
+)
 from .components import ActionRow
 from .user import User
 
@@ -72,6 +80,9 @@ class Message:
 
     def _build_edit_body_for(self, content, embeds, components, components_v2: bool) -> dict:
         """The edit body, in Components V2 mode when the message or the call requires it."""
+        if components is not None:
+            # Read more than once below, so a one-shot iterable is consumed here.
+            components = normalize(components)
         nothing_given = content is None and embeds is None and components is None
         if nothing_given and not components_v2:
             # Same as before V2 existed: an edit without changes sends no request.
@@ -86,15 +97,14 @@ class Message:
             body["components"], _ = build_message_components(
                 components, force_v2=True, where=where
             )
-        body["flags"] = (
-            self.flags & utils.MessageFlags.SUPPRESS_EMBEDS
-        ) | utils.MessageFlags.IS_COMPONENTS_V2
+            require_components(
+                body["components"], where, converting=not self.is_components_v2
+            )
+        elif not self.is_components_v2:
+            require_components([], where, converting=True)
+        body["flags"] = v2_flags(keep=self.flags & utils.MessageFlags.SUPPRESS_EMBEDS)
         if not self.is_components_v2:
-            # Converting a legacy message: Discord needs the old content and embeds cleared
-            # when the flag is set. UNVERIFIED: the Message resource docs ask for content
-            # null and embeds [], the webhook docs only mention null.
-            body["content"] = None
-            body["embeds"] = []
+            clear_legacy_fields(body)
         return body
 
     async def edit_as_webhook(

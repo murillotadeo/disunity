@@ -523,3 +523,129 @@ async def test_legacy_new_message_callback_resets_tracking(app):
     ctx = Context(app, payload)
     await ctx.callback("new legacy message")
     assert ctx._original_is_v2 is False
+
+
+# ------------------------------------------------------------- review follow-ups
+
+
+def v2_ctx(app):
+    payload = component_payload("btn-1")
+    payload["message"]["flags"] = V2
+    ctx = Context(app, payload)
+    return ctx
+
+
+async def test_deferred_channel_message_resets_tracking(app):
+    ctx = v2_ctx(app)
+    assert ctx._message_is_v2 is True
+    assert ctx._original_is_v2 is True
+    await ctx.callback(response_type=5)
+    assert ctx._original_is_v2 is False
+    await ctx.edit_original(content="done")
+    assert app.http_calls[0][2] == {"content": "done"}
+
+
+async def test_edit_original_accepts_generator(app, ctx):
+    await ctx.edit_original(components=(c for c in [text(), Separator()]))
+    assert app.http_calls[0][2]["components"] == [text().to_dict(), Separator().to_dict()]
+    await ctx.edit_original(components=(c for c in [row()]))
+    assert app.http_calls[1][2]["components"] == [row().to_dict()]
+
+
+async def test_edit_original_legacy_generator(app, ctx):
+    await ctx.edit_original(content="x", components=(c for c in [row()]))
+    assert app.http_calls[0][2] == {"content": "x", "components": [row().to_dict()]}
+
+
+async def test_followup_generator_runs_attachment_check(app, ctx):
+    att = Attachment("pic.png", b"png")
+    with pytest.raises(V2Error, match="doc.txt"):
+        await ctx.followup(
+            components=(c for c in [MediaGallery([att]), File("doc.txt")]), attachments=att
+        )
+    assert app.http_calls == []
+
+
+async def test_callback_generator(ctx):
+    body = await ctx.callback(components=(c for c in [text()]))
+    assert body["data"]["components"] == [text().to_dict()]
+
+
+async def test_message_edit_with_generator(app):
+    await v2_message(app).edit_as_webhook(components=(c for c in [text("new")]))
+    assert app.http_calls[0][2] == {"components": [text("new").to_dict()], "flags": V2}
+    await Message({**FAKE_MESSAGE}, app, "t").edit_as_webhook(
+        components=(c for c in [text("a"), text("b")])
+    )
+    assert app.http_calls[1][2]["components"] == [text("a").to_dict(), text("b").to_dict()]
+    await Message({**FAKE_MESSAGE}, app, "t").edit_as_bot(components=(c for c in [row()]))
+    assert app.http_calls[2][2] == {"components": [row().to_dict()]}
+
+
+async def test_empty_v2_callback_raises(ctx):
+    for response_type in (4, 7):
+        with pytest.raises(V2Error, match="at least one component"):
+            await ctx.callback(components_v2=True, response_type=response_type)
+    with pytest.raises(V2Error):
+        await ctx.callback(components=[], components_v2=True)
+
+
+async def test_empty_v2_update_on_v2_message_raises(app):
+    with pytest.raises(V2Error):
+        await v2_ctx(app).callback(response_type=7)
+
+
+async def test_legacy_callback_without_components_still_works(ctx):
+    body = await ctx.callback("hi")
+    assert body["data"]["components"] == []
+
+
+async def test_empty_v2_followup_raises(app, ctx):
+    with pytest.raises(V2Error, match="at least one component"):
+        await ctx.followup(components_v2=True)
+    assert app.http_calls == []
+
+
+async def test_empty_v2_edit_original_raises(app, ctx):
+    with pytest.raises(V2Error):
+        await ctx.edit_original(components=[], components_v2=True)
+    with pytest.raises(V2Error, match="converting"):
+        await ctx.edit_original(components_v2=True)  # converting, no components
+    assert app.http_calls == []
+    # Legacy still clears components
+    await ctx.edit_original(components=[])
+    assert app.http_calls[0][2] == {"components": []}
+
+
+async def test_known_v2_edit_original_without_components_allowed(app):
+    ctx = v2_ctx(app)
+    ctx.acked = True
+    await ctx.edit_original(allowed_mentions={"parse": []})
+    assert app.http_calls[0][2] == {"flags": V2, "allowed_mentions": {"parse": []}}
+    with pytest.raises(V2Error):
+        await ctx.edit_original(components=[])
+
+
+async def test_empty_v2_message_edit_raises(app):
+    with pytest.raises(V2Error):
+        await v2_message(app).edit_as_webhook(components=[])
+    with pytest.raises(V2Error):
+        await v2_message(app).edit_as_bot(components=[])
+    legacy = Message({**FAKE_MESSAGE}, app, "t")
+    with pytest.raises(V2Error):
+        await legacy.edit_as_webhook(components_v2=True)
+    with pytest.raises(V2Error):
+        await legacy.edit_as_bot(components=[], components_v2=True)
+    assert app.http_calls == []
+    # legacy clearing and known-V2 edits without components still work
+    await legacy.edit_as_webhook(components=[])
+    assert app.http_calls[0][2] == {"components": []}
+    await v2_message(app).edit_as_webhook(embeds=[])
+    assert app.http_calls[1][2] == {"flags": V2}
+
+
+async def test_empty_string_content_allowed_in_v2(ctx):
+    body = await ctx.callback(content="", components=[text()])
+    assert "content" not in body["data"]
+    with pytest.raises(V2Error):
+        await ctx.callback(content="x", components=[text()])

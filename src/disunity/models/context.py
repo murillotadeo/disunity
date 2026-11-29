@@ -83,8 +83,11 @@ class Context(Interaction):
         self.acked: bool = False
         #: Unix time at which the deferred response was handed to Discord.
         self.deferred_at: float | None = None
-        #: Whether the original response is a Components V2 message.
-        self._original_is_v2: bool = False
+        #: Whether the original response is a Components V2 message. For a component
+        #: (or a modal submitted from a message) it starts as the flag of that message,
+        #: which an UPDATE_MESSAGE / deferred update edits.
+        message_flags = (self.raw.get("message") or {}).get("flags") or 0
+        self._original_is_v2: bool = bool(message_flags & utils.MessageFlags.IS_COMPONENTS_V2)
 
         group, sub, leaf = split_sub_command(self.data.get("options"))
         self.sub_command_group: str | None = group
@@ -202,6 +205,9 @@ class Context(Interaction):
         if allowed_mentions is not None:
             message_body["data"]["allowed_mentions"] = allowed_mentions
 
+        if response_type == utils.InteractionCallbackTypes.CHANNEL_MESSAGE_WITH_SOURCE:
+            # A new legacy message is now the original response.
+            self._original_is_v2 = False
         self.acked = True
         return message_body
 
@@ -329,6 +335,12 @@ class Context(Interaction):
                     components, force_v2=True, where="edit_original"
                 )
             body["flags"] = int(utils.MessageFlags.IS_COMPONENTS_V2)
+            if not self._original_is_v2:
+                # The original may be a legacy message with content or embeds: Discord rejects
+                # setting the flag while they are present (verified live; content null +
+                # embeds [] is accepted, also on an empty deferred response).
+                body["content"] = None
+                body["embeds"] = []
         else:
             if content is not None:
                 body["content"] = str(content)

@@ -274,7 +274,11 @@ async def test_edit_original_auto_v2(app, ctx):
         (
             "PATCH",
             URL,
-            {"components": [text().to_dict(), Separator().to_dict()], "flags": V2},
+            {
+                "components": [text().to_dict(), Separator().to_dict()],
+                "flags": V2,
+                "content": None, "embeds": [],
+            },
             None,
         )
     ]
@@ -284,7 +288,11 @@ async def test_edit_original_auto_v2(app, ctx):
 
 async def test_edit_original_components_v2_with_only_rows(app, ctx):
     await ctx.edit_original(components=row(), components_v2=True)
-    assert app.http_calls[0][2] == {"components": [row().to_dict()], "flags": V2}
+    assert app.http_calls[0][2] == {
+        "components": [row().to_dict()],
+        "flags": V2,
+        "content": None, "embeds": [],
+    }
 
 
 async def test_edit_original_v2_rejects_content_and_embeds(app, ctx):
@@ -293,7 +301,9 @@ async def test_edit_original_v2_rejects_content_and_embeds(app, ctx):
     with pytest.raises(V2Error):
         await ctx.edit_original(embeds=[Embed(title="t")], components=text())
     await ctx.edit_original(embeds=[], components=text())
-    assert "embeds" not in app.http_calls[0][2]
+    # only the conversion clears them; the passed embeds=[] is not what is sent
+    assert app.http_calls[0][2]["embeds"] == []
+    assert app.http_calls[0][2]["content"] is None
     assert app.http_calls[0][2]["flags"] == V2
 
 
@@ -325,7 +335,7 @@ async def test_edit_original_v2_attachment_refs(app, ctx):
     comps = File("doc.txt")
     # attachments not given: retained attachments unknown, no validation
     await ctx.edit_original(components=comps)
-    assert app.http_calls[0][2] == {"components": [comps.to_dict()], "flags": V2}
+    assert app.http_calls[0][2] == {"components": [comps.to_dict()], "flags": V2, "content": None, "embeds": []}
     with pytest.raises(V2Error, match="doc.txt"):
         await ctx.edit_original(components=comps, attachments=[])
     with pytest.raises(V2Error):
@@ -480,3 +490,29 @@ async def test_callback_update_message_may_reference_existing_attachments(app):
     ctx = Context(app, payload)
     body = await ctx.callback(components=File("a.txt"), response_type=7)
     assert body["data"]["components"][0]["file"] == {"url": "attachment://a.txt"}
+
+
+async def test_edit_original_clears_legacy_fields_only_until_known_v2(app, ctx):
+    await ctx.edit_original(components=text())
+    assert app.http_calls[0][2]["content"] is None
+    await ctx.edit_original(components=text())
+    assert app.http_calls[1][2] == {"components": [text().to_dict()], "flags": V2}
+
+
+async def test_component_on_v2_message_starts_known_v2(app):
+    payload = component_payload("btn-1")
+    payload["message"]["flags"] = V2
+    ctx = Context(app, payload)
+    ctx.acked = True
+    await ctx.edit_original(components=row())
+    assert app.http_calls[0][2] == {"components": [row().to_dict()], "flags": V2}
+    with pytest.raises(V2Error):
+        await ctx.edit_original(content="x")
+
+
+async def test_legacy_new_message_callback_resets_tracking(app):
+    payload = component_payload("btn-1")
+    payload["message"]["flags"] = V2
+    ctx = Context(app, payload)
+    await ctx.callback("new legacy message")
+    assert ctx._original_is_v2 is False

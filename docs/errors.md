@@ -45,7 +45,7 @@ fields. Also a `ValueError`, so `except ValueError` catches it. The message name
   the new `min_values`/`max_values` checks of `SelectMenu`, by `Label`, and by `Modal` for a
   `UserTextInput` without a label or (with a `Label`/`TextDisplay`) a bad component count, title or text total;
 - `ctx.callback` / `ctx.followup` / `ctx.edit_original` / `Message.edit_as_webhook` / `edit_as_bot` when a V2
-  message has `content` or `embeds`, a disallowed top-level component, more than 40 top-level components,
+  message has `content` or `embeds`, a disallowed top-level component, more than 40 components in total (nested ones included), a `Container` without children or with more than 40,
   over 4000 characters of `TextDisplay` text, or an `attachment://` reference that can't be satisfied
   (`callback` can't upload at all; `followup` and `edit_original` with `attachments` need a matching
   `Attachment`);

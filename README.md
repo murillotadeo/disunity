@@ -91,7 +91,7 @@ async def poll(self, ctx):
     ])
 ```
 
-See [docs/components.md](docs/components.md) and [docs/gotchas.md](docs/gotchas.md) (#13, including what is still unverified against live Discord).
+See [docs/components.md](docs/components.md) and [docs/gotchas.md](docs/gotchas.md) (#13, including what was verified on Discord and what is still unverified).
 
 # Documentation
 
@@ -127,7 +127,7 @@ One-time setup:
 
 ## 0.3.0
 
-Unreleased. Nothing breaking: legacy messages, components and modals produce exactly the same payloads as in 0.2.0. Components V2 has not been tested against live Discord yet (see `docs/gotchas.md` #13).
+Unreleased. Nothing breaking: legacy messages, components and modals produce exactly the same payloads as in 0.2.0. Components V2 was tested live on Discord (2026-11-29) except for what `docs/gotchas.md` #13 lists as unverified.
 
 ### Added
 - Components V2 layout components (`disunity.models`): `TextDisplay`, `Section`, `Thumbnail`, `MediaGallery` / `MediaGalleryItem`, `File`, `Separator` / `SeparatorSpacing`, `Container`, all with an optional `id`. Media accepts a URL or an `Attachment` (sent as `attachment://<filename>`); `File` only supports `attachment://`.
@@ -141,6 +141,8 @@ Unreleased. Nothing breaking: legacy messages, components and modals produce exa
 - Optional new arguments on existing classes: `SelectMenuOption` / `MenuOption` `default`; `SelectMenu` `min_values`, `max_values`, `required`; `UserTextInput` `label` may be `None` when wrapped in a `Label`.
 
 ### Changed
+- A message may hold at most 40 components in total, nested ones included (raises `ComponentsV2Error`; media gallery items don't count), and a `Container` takes 1 to 40 children.
+- `ctx.edit_original` clears `content` and `embeds` (sends null / `[]`) while it doesn't know the original is V2, so it can turn a legacy original into a V2 message; it now starts from the V2 flag of the component's own message.
 - V2 messages can't have `content` or `embeds`, can't be deferred with type 5 (defer, then `edit_original`), and `ctx.callback` can't upload files (use `followup` / `edit_original` for `attachment://` references).
 - `Modal` with a `Label` or `TextDisplay` validates 1 to 5 components, a title of at most 45 characters and 4000 characters of text in total; modals with only `UserTextInput`s are validated as before.
 - Docs: Components V2 section in `docs/components.md`, `docs/gotchas.md` #13, and updated `context`, `models`, `errors`, `utils`, `index`.

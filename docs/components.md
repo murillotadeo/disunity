@@ -165,8 +165,8 @@ A modal text field (component type 4). Only valid inside a `Modal`.
 The extra checks apply **only when at least one `Label` or `TextDisplay` is present** (a modal of plain
 `UserTextInput`s is validated exactly as before): 1–5 top-level components, `title` at most 45
 characters, and the `TextDisplay` text of the modal totalling at most 4000 characters. Each raises
-`ComponentsV2Error`. Mixing action-row text inputs and `Label`s in one modal is allowed by disunity but
-**UNVERIFIED** against Discord (see [gotchas.md](gotchas.md) #13).
+`ComponentsV2Error`. Mixing action-row text inputs and `Label`s in one modal works (verified on Discord, see
+[gotchas.md](gotchas.md) #13).
 
 Open a modal with `return await ctx.modal_response(modal)` (see [context.md](context.md)). Read
 submitted values with `ctx.modal_value(custom_id)` (text inputs), `ctx.modal_select_values(custom_id)`
@@ -216,9 +216,8 @@ component id, an int unique within the message; sent only when not `None`) and h
 builds the payload when called. Validation happens in `__init__` and raises
 [`errors.ComponentsV2Error`](errors.md) (a `DisunityError` **and** a `ValueError`).
 
-> **UNVERIFIED:** none of the Components V2 code has been tested against live Discord yet; it follows
-> Discord's documentation and is covered by unit tests only. Rules that Discord's docs do not state are
-> marked **UNVERIFIED** here and in [gotchas.md](gotchas.md) #13.
+> **Tested live:** Components V2 was tested on Discord on 2026-11-29. What was verified and the few
+> rules that are still **UNVERIFIED** are listed in [gotchas.md](gotchas.md) #13.
 
 ```python
 from disunity.models import (
@@ -241,7 +240,7 @@ return await ctx.callback(components=[
 
 | Where | Accepted | disunity raises `ComponentsV2Error` for |
 |-------|----------|------------------------------------------|
-| Top level of a V2 message | `ActionRow`, `Section`, `TextDisplay`, `MediaGallery`, `File`, `Separator`, `Container` | anything else (`Thumbnail`, `Label`, `Button`, `Modal`, `str`, `Embed`, ...); more than 40 top-level components |
+| Top level of a V2 message | `ActionRow`, `Section`, `TextDisplay`, `MediaGallery`, `File`, `Separator`, `Container` | anything else (`Thumbnail`, `Label`, `Button`, `Modal`, `str`, `Embed`, ...); more than 40 components in total (nested ones included) |
 | `Container` children | `ActionRow`, `TextDisplay`, `Section`, `MediaGallery`, `Separator`, `File` (a bare `str` becomes a `TextDisplay`) | any other type (`Container` inside `Container`, `Thumbnail`, `Label`, ...) |
 | `Section.components` | 1 to 3 `TextDisplay` (a bare `str` becomes one) | other types; fewer than 1 or more than 3 |
 | `Section.accessory` | `Button` or `Thumbnail` (required) | other types |
@@ -364,7 +363,7 @@ A box that groups components, optionally with a coloured left border (type 17).
 
 | Param | Type | Default | Meaning |
 |-------|------|---------|---------|
-| `components` | `list` | — | `ActionRow`, `TextDisplay`, `Section`, `MediaGallery`, `Separator`, `File`; a bare `str` becomes a `TextDisplay`. Others raise (the message names the type, e.g. "Thumbnail can only be used as a Section accessory"). |
+| `components` | `list` | — | **1 to 40** items (raises otherwise; Discord: "Must be between 1 and 40 in length"): `ActionRow`, `TextDisplay`, `Section`, `MediaGallery`, `Separator`, `File`; a bare `str` becomes a `TextDisplay`. Others raise (the message names the type, e.g. "Thumbnail can only be used as a Section accessory"). |
 | `accent_color` | `int \| None` | `None` | `0x000000` to `0xFFFFFF`. Raises for other values and for a `bool`. |
 | `spoiler` | `bool` | `False` | Sent as `"spoiler": True` only when `True`. |
 
@@ -373,17 +372,17 @@ A box that groups components, optionally with a coloured left border (type 17).
 ---
 
 ## `SelectDefaultValue(id, type)`
-**Source:** [src/disunity/models/components.py:738](src/disunity/models/components.py:738)
+**Source:** [src/disunity/models/components.py:741](src/disunity/models/components.py:741)
 
 A preselected entry of a user/role/mentionable/channel select. `id` is a snowflake (`int` or `str`,
 sent as `str`); `type` is `"user"`, `"role"` or `"channel"` (raises otherwise).
 `to_dict()` → `{"id": "<snowflake>", "type": "user"}`.
 
 ## `UserSelect`, `RoleSelect`, `MentionableSelect`, `ChannelSelect`
-**Source:** [src/disunity/models/components.py:843](src/disunity/models/components.py:843),
-[:873](src/disunity/models/components.py:873), [:881](src/disunity/models/components.py:881),
-[:892](src/disunity/models/components.py:892) (shared base `_AutoSelect` at
-[:762](src/disunity/models/components.py:762))
+**Source:** [src/disunity/models/components.py:846](src/disunity/models/components.py:846),
+[:876](src/disunity/models/components.py:876), [:884](src/disunity/models/components.py:884),
+[:895](src/disunity/models/components.py:895) (shared base `_AutoSelect` at
+[:765](src/disunity/models/components.py:765))
 
 Native selects with types 5, 6, 7 and 8. All parameters after `custom_id` are keyword-only:
 
@@ -415,7 +414,7 @@ row = ActionRow([RoleSelect("pick-role", placeholder="Pick a role", max_values=3
 ```
 
 ## `Label`
-**Source:** [src/disunity/models/components.py:932](src/disunity/models/components.py:932)
+**Source:** [src/disunity/models/components.py:935](src/disunity/models/components.py:935)
 
 `Label(label, component, *, description=None, id=None)` (type 18) wraps one modal input and carries its
 label. **Modals only**, at the top level.
@@ -430,7 +429,7 @@ label. **Modals only**, at the top level.
 dict is copied (the original is not modified) with these changes:
 
 - A `UserTextInput`'s own `label` is **dropped**: the `Label` carries the label. (Discord deprecates
-  the text input `label` in favour of the `Label`; whether it would also accept both is **UNVERIFIED**.)
+  the text input `label` in favour of the `Label`; whether Discord would also accept both is **UNVERIFIED**.)
 - A select's `"disabled": False` is dropped, and `disabled=True` **raises** (Discord rejects it in a
   modal). The check also runs at construction.
 

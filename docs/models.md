@@ -80,7 +80,8 @@ Returned by `ctx.followup(...)`. Wraps a created/fetched message and offers edit
 You normally receive one rather than construct it.
 
 Attributes: `server`, `raw`, `id` (int), `author` (`User | None`), `channel_id`,
-`components` (list), `embeds` (list), `attachments`, `content` (str), `flags` (int, `0` when absent; refreshed by
+`components` (list), `embeds` (list), `attachments` (on a V2 message normally `[]`: Discord leaves out files
+that are only referenced by components, so use the components to see them), `content` (str), `flags` (int, `0` when absent; refreshed by
 `remake`), `interaction_token` (str | None — the token used for webhook edits).
 
 Property `is_components_v2` → `True` when the `IS_COMPONENTS_V2` flag (`1 << 15`) is set in `flags`
@@ -95,8 +96,8 @@ V2 edit when the message `is_components_v2`, when `components` contains a layout
 - The body has `"flags": (message.flags & SUPPRESS_EMBEDS) | IS_COMPONENTS_V2`, so the flag is always
   re-sent and `SUPPRESS_EMBEDS` is preserved; `components` is sent only when given.
 - If the message is **not** yet V2 (legacy -> V2 conversion) the body also has `"content": None` and
-  `"embeds": []`. **UNVERIFIED:** the Message resource docs ask for content null and embeds `[]` when
-  setting the flag, the webhook docs only mention null.
+  `"embeds": []`. Verified on Discord (2026-11-29) with `edit_as_webhook` on a legacy followup;
+  `edit_as_bot` was not tested live.
 - An edit with nothing passed and `components_v2=False` still sends no request and returns `self`.
 
 Edits of legacy messages without layout components are unchanged.

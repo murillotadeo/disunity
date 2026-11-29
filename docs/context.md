@@ -21,7 +21,7 @@ Import for type hints: `from disunity.models import Context` (not exported at to
 
 ## `await ctx.callback(...)`
 
-**Source:** [src/disunity/models/context.py:110](src/disunity/models/context.py:110)
+**Source:** [src/disunity/models/context.py:113](src/disunity/models/context.py:113)
 
 ```python
 async def callback(self, content=None, embeds=None, components=None,
@@ -59,14 +59,15 @@ The message is a V2 message when `components_v2=True`, when `components` contain
   `ComponentsV2Error`** (`embeds=[]` is accepted and not sent). This also applies to `UPDATE_MESSAGE` on a V2
   message.
 - Only `ActionRow` and the layout components are accepted at the top level (anything else raises), at most
-  40 of them. The `TextDisplay` text may total at most 4000 characters.
+  40 components in total, nested ones included (rows, their buttons/selects, sections with text displays and
+  accessory, container children; `MediaGalleryItem`s don't count). The `TextDisplay` text may total at most 4000 characters.
 - `response_type=5` (`DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE`) **raises**: a deferred message can't be V2.
   Defer, then create the message with `edit_original(components=[...])` (or `followup`).
 - A callback **cannot upload files**: components referencing `attachment://` raise for
   `CHANNEL_MESSAGE_WITH_SOURCE`; use `followup` / `edit_original` instead. `UPDATE_MESSAGE` is exempt
-  (it may reference attachments the message already has; **UNVERIFIED**).
+  (it may reference attachments the message already has; verified on Discord).
 - `UPDATE_MESSAGE` that converts a **legacy** message to V2 also sends `"content": None` and `"embeds": []`.
-  **UNVERIFIED:** Discord documents this rule for message edits, not for `UPDATE_MESSAGE` callbacks.
+  Verified on Discord (2026-11-29).
 - `UPDATE_MESSAGE` on a V2 message with `components=None` sends `"components": []`, which removes all
   components from the message (a V2 message has nothing else to show).
 - V2 `CHANNEL_MESSAGE_WITH_SOURCE` and `UPDATE_MESSAGE` callbacks mark the original response as V2, so a
@@ -103,7 +104,7 @@ return await ctx.callback(components=[TextDisplay("# Hello"), Separator(), Actio
 
 ## `await ctx.followup(...)`
 
-**Source:** [src/disunity/models/context.py:208](src/disunity/models/context.py:208)
+**Source:** [src/disunity/models/context.py:214](src/disunity/models/context.py:214)
 
 ```python
 async def followup(self, content=None, embeds=None, components=None,
@@ -147,7 +148,7 @@ async def report(self, ctx):
 deferred response when the first followup arrives and answers 10015. `followup` retries 10015 up to
 3 times (sleeping 0.5s, 1s, 2s — `UNKNOWN_WEBHOOK_RETRY_DELAYS`) as long as it is within 10s of the
 deferral (`UNKNOWN_WEBHOOK_RETRY_WINDOW`, `ctx.deferred_at`); see `_webhook_request`
-([context.py:442](src/disunity/models/context.py:442)). It logs a warning with `ctx.timing_summary()`
+([context.py:454](src/disunity/models/context.py:454)). It logs a warning with `ctx.timing_summary()`
 on success-after-retry and on final failure, then re-raises `HTTPRequestError`.
 
 > Interaction tokens expire ~15 minutes after the interaction. `followup` after that raises
@@ -158,8 +159,8 @@ on success-after-retry and on final failure, then re-raises `HTTPRequestError`.
 
 ## `await ctx.edit_original(...)`, `get_original()`, `delete_original()`
 
-**Source:** [src/disunity/models/context.py:291](src/disunity/models/context.py:291),
-[:368](src/disunity/models/context.py:368), [:373](src/disunity/models/context.py:373)
+**Source:** [src/disunity/models/context.py:297](src/disunity/models/context.py:297),
+[:380](src/disunity/models/context.py:380), [:385](src/disunity/models/context.py:385)
 
 ```python
 async def edit_original(self, content=None, embeds=None, components=None,
@@ -188,13 +189,18 @@ cannot be changed).
 | `components_v2` | `bool` | Force a Components V2 edit (see below). |
 
 **Components V2.** The edit is a V2 edit when `components` contains a layout component, when
-`components_v2=True`, or when the original response is already V2 (tracked on the context after a V2
-`callback` of type 4 or 7, after a V2 `edit_original`, or when the returned message carries the flag; the
-flag can't be removed). In a V2 edit:
+`components_v2=True`, or when the original response is already V2 (tracked on the context: it starts as the
+flag of the component's own message (`ctx.raw["message"]["flags"]`, for component interactions and modal
+submits from a message), is set by a V2 `callback` of type 4 or 7, a V2 `edit_original` or a returned flag,
+and a legacy type 4 `callback` resets it; the flag can't be removed on Discord). In a V2 edit:
 
 - `content` that is not `None`, or `embeds` that are neither `None` nor `[]`, raise `ComponentsV2Error`
   (`embeds=[]` is accepted and not sent). So after a V2 `callback`, `edit_original("text")` raises.
 - `"flags": 32768` is always sent, `components` only when given (`components=[]` clears them).
+- While `ctx` does not know the original is V2 (`_original_is_v2` is `False`), `"content": None` and
+  `"embeds": []` are sent as well. Discord rejects the flag on a legacy original that still has content
+  (400, code `50035`, `MESSAGE_CANNOT_USE_LEGACY_FIELDS_WITH_COMPONENTS_V2`); the clearing is accepted on
+  an empty deferred response and on an already-V2 message (all verified 2026-11-29).
 - When `attachments` is given it is the full final list, and every `attachment://` reference must match one
   of them. When `attachments` is `None`, references are **not** validated (the retained attachments are
   unknown).
@@ -219,7 +225,7 @@ async def report(self, ctx):
 
 ## `await ctx.modal_response(modal)`
 
-**Source:** [src/disunity/models/context.py:501](src/disunity/models/context.py:501)
+**Source:** [src/disunity/models/context.py:513](src/disunity/models/context.py:513)
 
 Returns `{"type": 9, "data": modal.to_dict()}` to open a modal. The interaction must **not** already
 be acknowledged (you cannot open a modal after `callback`/defer). `modal` is a
@@ -276,14 +282,14 @@ base ([interaction.py:48](src/disunity/models/interaction.py:48)):
 | `invoked_by` | `User \| None` | Command/modal: the acting user. Component: the user who triggered the interaction that created the message (see below). |
 | `used_by` | `User \| None` | Components only: the user who clicked. |
 | `modal_values` | `list[dict] \| None` | Modal submits: every input component, **flattened** (see below). |
-| `_original_is_v2` | `bool` | Internal: whether the original response is a Components V2 message (decides if `edit_original` is a V2 edit). |
+| `_original_is_v2` | `bool` | Internal: whether the original response is a Components V2 message (decides if `edit_original` is a V2 edit and whether it clears `content` / `embeds`). Starts as the V2 flag of `ctx.raw["message"]`. |
 
-Helper: `timing_summary() -> str` ([context.py:476](src/disunity/models/context.py:476)) gives
+Helper: `timing_summary() -> str` ([context.py:488](src/disunity/models/context.py:488)) gives
 human-readable latency (received/deferred/now relative to creation).
 
 ### Resolved option helpers
 
-**Source:** [src/disunity/models/context.py:403](src/disunity/models/context.py:403)
+**Source:** [src/disunity/models/context.py:415](src/disunity/models/context.py:415)
 
 Options of type user/channel/role/mentionable/attachment arrive as an id in `ctx.options`; the objects
 live in `ctx.resolved`. These helpers look them up (ids are normalized with `str()`, since the

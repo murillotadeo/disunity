@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import logging
-
 from .. import errors
 from .components import (
     ActionRow,
@@ -21,14 +19,13 @@ from .components import (
     iter_components,
 )
 
-log = logging.getLogger(__name__)
-
 #: Top-level components that are only available with Components V2.
 V2_LAYOUT = (Section, TextDisplay, MediaGallery, File, Separator, Container)
 #: New classes that are never valid at the top level of a message.
 _NEVER_TOP_LEVEL = (Thumbnail, Label, MediaGalleryItem, SelectDefaultValue)
 
-MAX_TOP_LEVEL_COMPONENTS = 40
+#: Total components in a message, nested ones included.
+MAX_TOTAL_COMPONENTS = 40
 ATTACHMENT_PREFIX = "attachment://"
 
 
@@ -90,22 +87,16 @@ def build_message_components(
                 f"{where}: {type(item).__name__} can't be a top-level component of a "
                 "Components V2 message"
             )
-    if len(items) > MAX_TOP_LEVEL_COMPONENTS:
-        raise errors.ComponentsV2Error(
-            f"{where}: a message accepts up to {MAX_TOP_LEVEL_COMPONENTS} top-level "
-            f"components, got {len(items)}"
-        )
     walked = list(iter_components(items))
     _check_text_total(where, walked)
 
+    # Verified live: nested components count ("Total number of components cannot
+    # exceed 40"). MediaGalleryItems are not components and don't count.
     total = sum(1 for c in walked if not isinstance(c, MediaGalleryItem))
-    if total > MAX_TOP_LEVEL_COMPONENTS:
-        log.warning(
-            "%s: the message has %d components including nested ones; Discord's limit of %d "
-            "components may count nested components too (unverified)",
-            where,
-            total,
-            MAX_TOP_LEVEL_COMPONENTS,
+    if total > MAX_TOTAL_COMPONENTS:
+        raise errors.ComponentsV2Error(
+            f"{where}: a message accepts up to {MAX_TOTAL_COMPONENTS} components including "
+            f"nested ones (rows, buttons, section accessories, ...), got {total}"
         )
     return [item.to_dict() for item in items], True
 

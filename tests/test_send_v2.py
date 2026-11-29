@@ -1,4 +1,3 @@
-import logging
 
 import pytest
 
@@ -90,17 +89,25 @@ def test_build_v2_limits():
         )
 
 
-def test_build_v2_warns_on_many_nested(caplog):
-    comps = [Container([text("a")] * 40), text("b")]
-    with caplog.at_level(logging.WARNING, logger="disunity.models._v2"):
-        build_message_components(comps, force_v2=False, where="t")
-    assert "nested" in caplog.text
+def test_build_v2_counts_nested_components():
+    # 1 container + 39 texts = 40: accepted; Discord rejected 2 x (1 + 25).
+    build_message_components([Container([text("a")] * 39)], force_v2=False, where="t")
+    with pytest.raises(V2Error, match="including nested"):
+        build_message_components(
+            [Container([text("a")] * 25), Container([text("b")] * 25)], force_v2=False, where="t"
+        )
+    # buttons inside a row count too
+    with pytest.raises(V2Error, match="including nested"):
+        build_message_components(
+            [Container([text("a")] * 34), row(), ActionRow([Button(f"b-{i}", "b") for i in range(5)])],
+            force_v2=False,
+            where="t",
+        )
 
 
-def test_build_v2_no_warning_when_small(caplog):
-    with caplog.at_level(logging.WARNING, logger="disunity.models._v2"):
-        build_message_components([text(), row()], force_v2=False, where="t")
-    assert caplog.text == ""
+def test_media_gallery_items_do_not_count():
+    gallery = MediaGallery(["https://x/1.png"] * 10)
+    build_message_components([Container([text("a")] * 38), gallery], force_v2=False, where="t")
 
 
 def test_attachment_refs():

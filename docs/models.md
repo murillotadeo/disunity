@@ -63,7 +63,7 @@ Properties (`filename`, `content`, `description`) are read/write. `as_dict()` �
 `{"filename", "content"[, "description"]}`.
 
 > In `followup`, attachments are sent as multipart `files[<index>]` with the JSON `attachments`
-> array referencing the same indices ([src/disunity/models/context.py:59](src/disunity/models/context.py:59)).
+> array referencing the same indices ([src/disunity/models/context.py:68](src/disunity/models/context.py:68)).
 
 ```python
 from disunity import Attachment
@@ -74,7 +74,7 @@ await ctx.followup("Here you go", attachments=att)   # acked handler
 ---
 
 ## `Message(raw_message, server, token=None)`
-**Source:** [src/disunity/models/message.py:22](src/disunity/models/message.py:22)
+**Source:** [src/disunity/models/message.py:30](src/disunity/models/message.py:30)
 
 Returned by `ctx.followup(...)`. Wraps a created/fetched message and offers edit/delete helpers.
 You normally receive one rather than construct it.
@@ -85,7 +85,7 @@ that are only referenced by components, so use the components to see them), `con
 `remake`), `interaction_token` (str | None — the token used for webhook edits).
 
 Property `is_components_v2` → `True` when the `IS_COMPONENTS_V2` flag (`1 << 15`) is set in `flags`
-([message.py:40](src/disunity/models/message.py:40)).
+([message.py:48](src/disunity/models/message.py:48)).
 
 **Components V2 edits.** Both edit methods take a trailing `components_v2: bool = False`. An edit is a
 V2 edit when the message `is_components_v2`, when `components` contains a layout component
@@ -103,7 +103,7 @@ V2 edit when the message `is_components_v2`, when `components` contains a layout
 Edits of legacy messages without layout components are unchanged.
 
 ### `await message.edit_as_webhook(content=None, embeds=None, components=None, components_v2=False) -> Message`
-**Source:** [src/disunity/models/message.py:100](src/disunity/models/message.py:100)
+**Source:** [src/disunity/models/message.py:110](src/disunity/models/message.py:110)
 PATCHes via the interaction webhook (`webhooks/{client_id}/{interaction_token}/messages/{id}`). **Only
 the fields you pass are sent** (`None` = leave unchanged; if nothing is passed, no request is made).
 A single `Embed`/`ActionRow` is wrapped in a list. On Discord error code `10015`/`50027` raises
@@ -111,19 +111,19 @@ A single `Embed`/`ActionRow` is wrapped in a list. On Discord error code `10015`
 Updates the object (`remake`) and returns `self`.
 
 ### `await message.edit_as_bot(content=None, embeds=None, components=None, components_v2=False) -> Message`
-**Source:** [src/disunity/models/message.py:126](src/disunity/models/message.py:126)
+**Source:** [src/disunity/models/message.py:136](src/disunity/models/message.py:136)
 PATCHes via the bot API (`channels/{channel_id}/messages/{id}`); sends only provided fields.
 **Raises `MissingTokenError`** without a `bot_token`. Returns `self`.
 
 ### `await message.delete_as_webhook()`
-**Source:** [src/disunity/models/message.py:150](src/disunity/models/message.py:150)
+**Source:** [src/disunity/models/message.py:160](src/disunity/models/message.py:160)
 
 ### `await message.delete_as_bot()`
-**Source:** [src/disunity/models/message.py:156](src/disunity/models/message.py:156)
+**Source:** [src/disunity/models/message.py:166](src/disunity/models/message.py:166)
 **Raises `MissingTokenError`** without a bot token.
 
 `MissingTokenError` / `ExpiredInteractionError` are defined in
-[src/disunity/models/message.py:10](src/disunity/models/message.py:10) and subclass `DisunityError`.
+[src/disunity/models/message.py:18](src/disunity/models/message.py:18) and subclass `DisunityError`.
 
 ---
 

@@ -92,10 +92,10 @@ re-raising `error_handler` nothing changes. See [server.md](server.md).
 - **3 seconds:** the initial response (ack/defer or `callback`) must reach Discord within ~3s.
 - **~15 minutes:** the token is valid for follow-ups/edits. After that `ctx.followup` raises
   `HTTPRequestError`; `Message.edit_as_webhook` translates Discord codes `10015`/`50027` into
-  `ExpiredInteractionError` ([message.py:100](src/disunity/models/message.py:100)) and re-raises any other
+  `ExpiredInteractionError` ([message.py:128](src/disunity/models/message.py:128)) and re-raises any other
   `HTTPRequestError`.
 - `ctx.followup` and `ctx.edit_original` raise `InvalidMethodUse` if called before the interaction is acked
-  ([context.py:254](src/disunity/models/context.py:254)).
+  ([context.py:260](src/disunity/models/context.py:260)).
 
 ---
 
@@ -103,7 +103,7 @@ re-raising `error_handler` nothing changes. See [server.md](server.md).
 
 Right after the deferred response is returned, Discord sometimes hasn't processed it yet when the first
 followup arrives, and answers `Unknown Webhook` (code 10015). `ctx.followup` handles this
-([context.py:454](src/disunity/models/context.py:454)):
+([context.py:462](src/disunity/models/context.py:462)):
 - It retries 10015 up to **3 times** (sleeping **0.5s, 1s, 2s**), only while within **10s** of
   `ctx.deferred_at`.
 - It logs a **warning** including `ctx.timing_summary()` when a followup succeeded after retrying, and
@@ -196,9 +196,12 @@ Reference: [components.md](components.md#components-v2). Components V2 was teste
 **Rules (all raise `errors.ComponentsV2Error`, a `DisunityError` and a `ValueError`)**
 
 - **No `content` and no `embeds`.** A message using V2 has none of them; put text in a `TextDisplay` and
-  rich blocks in a `Container` / `MediaGallery`. Passing `content` (not `None`) or non-empty `embeds`
-  raises. `embeds=[]` and `None` are accepted but never sent. disunity never sends `content` / `embeds` keys
+  rich blocks in a `Container` / `MediaGallery`. Passing non-empty `content` or non-empty `embeds`
+  raises. `content=""`, `embeds=[]` and `None` are accepted but never sent. disunity never sends `content` / `embeds` keys
   in V2 mode (except the conversion body below).
+- **A V2 message can't be empty.** A V2 `callback` (type 4 / 7) or `followup` without components, an
+  edit with `components=[]`, and converting a legacy message to V2 without passing components all raise.
+  Edits of a message that already is V2 may leave `components` out (they keep the current ones).
 - **V2 is chosen by what you pass.** A top-level layout component switches to V2 automatically;
   `components_v2=True` is only needed for a message with just `ActionRow`s. Without V2, non-`ActionRow`
   objects in `components` are still silently dropped, as in 0.2.0.
@@ -208,7 +211,7 @@ Reference: [components.md](components.md#components-v2). Components V2 was teste
   `flags: 32768`, so `content` / `embeds` raise there too, even if you did not pass a layout component.
   `edit_original` knows the original is V2 from the flag of the component's own message
   (`ctx.raw["message"]["flags"]`, for component interactions and modal submits from a message), from a V2
-  callback (type 4 / 7) or V2 edit / returned flag on the same `ctx`; a legacy type 4 callback resets it.
+  callback (type 4 / 7) or V2 edit / returned flag on the same `ctx`; a legacy type 4 or 5 callback resets it.
   Otherwise pass `components_v2=True`.
 - **A deferred response (type 5) can't be V2.** `callback(response_type=5, components=[TextDisplay(...)])`
   raises. Defer (`requires_ack=True`), then create the message with `await ctx.edit_original(components=[...])`
@@ -217,7 +220,8 @@ Reference: [components.md](components.md#components-v2). Components V2 was teste
   callback; use `followup` / `edit_original` with `attachments=[...]`. `UPDATE_MESSAGE` (type 7) may
   reference attachments the message already has (verified, no re-upload).
 - **Attachments are not shown unless a component references them** (`File`, `Thumbnail`, `MediaGallery`,
-  via `attachment://<filename>`; an `Attachment` object becomes that URL for you). `File` only supports
+  via `attachment://<filename>`; an `Attachment` object becomes that URL for you, resolved
+  when the message is sent, so renaming the `Attachment` afterwards is honoured). `File` only supports
   `attachment://`. With `followup` every reference must match an uploaded `Attachment.filename`; with
   `edit_original(attachments=...)` the list is the full final one and is checked the same way; with
   `attachments=None` references are not checked.

@@ -294,7 +294,7 @@ await ctx.followup(components=[File(report), MediaGallery(["https://example.com/
 ---
 
 ## `TextDisplay(content, *, id=None)`
-**Source:** [src/disunity/models/components.py:391](src/disunity/models/components.py:391)
+**Source:** [src/disunity/models/components.py:401](src/disunity/models/components.py:401)
 
 Markdown text (type 10).
 
@@ -307,7 +307,7 @@ ones included) or modal is limited to **4000 characters in total**; disunity che
 are sent (or when the `Modal` is built) and raises.
 
 ## `Thumbnail(media, *, description=None, spoiler=False, id=None)`
-**Source:** [src/disunity/models/components.py:420](src/disunity/models/components.py:420)
+**Source:** [src/disunity/models/components.py:430](src/disunity/models/components.py:430)
 
 A small image (type 11). Only valid as the `accessory` of a `Section`.
 
@@ -320,31 +320,31 @@ A small image (type 11). Only valid as the `accessory` of a `Section`.
 `to_dict()` → `{"type": 11, "media": {"url"}[, "description"][, "spoiler"][, "id"]}`.
 
 ## `MediaGalleryItem(media, *, description=None, spoiler=False)` and `MediaGallery(items, *, id=None)`
-**Source:** [src/disunity/models/components.py:463](src/disunity/models/components.py:463),
-[:498](src/disunity/models/components.py:498)
+**Source:** [src/disunity/models/components.py:478](src/disunity/models/components.py:478),
+[:518](src/disunity/models/components.py:518)
 
 `MediaGalleryItem` takes the same `media`, `description` (at most 1024) and `spoiler` as `Thumbnail`;
 `to_dict()` → `{"media": {"url"}[, "description"][, "spoiler"]}` (no `type`, no `id`).
 
-`MediaGallery` (type 12) takes `items: list[MediaGalleryItem | str | Attachment]`; a bare URL or
-`Attachment` is wrapped in a `MediaGalleryItem`. **Raises** unless it has 1 to 10 items.
+`MediaGallery` (type 12) takes `items: list[MediaGalleryItem | str | Attachment]` or one such item without a
+list; a bare URL or `Attachment` is wrapped in a `MediaGalleryItem`. **Raises** unless it has 1 to 10 items.
 `to_dict()` → `{"type": 12, "items": [...][, "id"]}`.
 
 ## `File(file, *, spoiler=False, id=None)`
-**Source:** [src/disunity/models/components.py:534](src/disunity/models/components.py:534)
+**Source:** [src/disunity/models/components.py:562](src/disunity/models/components.py:562)
 
 Shows an attachment of the same message as a file (type 13). `file` is an `Attachment`, a filename or an
 `attachment://` string (see above; anything else with `://` raises). `to_dict()` →
 `{"type": 13, "file": {"url": "attachment://<name>"}[, "spoiler"][, "id"]}`.
 
 ## `Separator(*, divider=True, spacing=SeparatorSpacing.SMALL, id=None)`
-**Source:** [src/disunity/models/components.py:577](src/disunity/models/components.py:577)
+**Source:** [src/disunity/models/components.py:614](src/disunity/models/components.py:614)
 
 Vertical padding with an optional line (type 14). `spacing` must be `1` or `2` (raises otherwise).
 `to_dict()` always includes both: `{"type": 14, "divider": True, "spacing": 1[, "id"]}`.
 
 ## `Section(components, accessory, *, id=None)`
-**Source:** [src/disunity/models/components.py:616](src/disunity/models/components.py:616)
+**Source:** [src/disunity/models/components.py:653](src/disunity/models/components.py:653)
 
 Text next to an accessory (type 9).
 
@@ -357,13 +357,13 @@ Text next to an accessory (type 9).
 type, a wrong count or a wrong accessory.
 
 ## `Container(components, *, accent_color=None, spoiler=False, id=None)`
-**Source:** [src/disunity/models/components.py:672](src/disunity/models/components.py:672)
+**Source:** [src/disunity/models/components.py:709](src/disunity/models/components.py:709)
 
 A box that groups components, optionally with a coloured left border (type 17).
 
 | Param | Type | Default | Meaning |
 |-------|------|---------|---------|
-| `components` | `list` | — | **1 to 40** items (raises otherwise; Discord: "Must be between 1 and 40 in length"): `ActionRow`, `TextDisplay`, `Section`, `MediaGallery`, `Separator`, `File`; a bare `str` becomes a `TextDisplay`. Others raise (the message names the type, e.g. "Thumbnail can only be used as a Section accessory"). |
+| `components` | `list`, or one child | — | **1 to 40** items (raises otherwise; Discord: "Must be between 1 and 40 in length"): `ActionRow`, `TextDisplay`, `Section`, `MediaGallery`, `Separator`, `File`; a bare `str` becomes a `TextDisplay`. Others raise (the message names the type, e.g. "Thumbnail can only be used as a Section accessory"). |
 | `accent_color` | `int \| None` | `None` | `0x000000` to `0xFFFFFF`. Raises for other values and for a `bool`. |
 | `spoiler` | `bool` | `False` | Sent as `"spoiler": True` only when `True`. |
 
@@ -372,17 +372,17 @@ A box that groups components, optionally with a coloured left border (type 17).
 ---
 
 ## `SelectDefaultValue(id, type)`
-**Source:** [src/disunity/models/components.py:741](src/disunity/models/components.py:741)
+**Source:** [src/disunity/models/components.py:781](src/disunity/models/components.py:781)
 
 A preselected entry of a user/role/mentionable/channel select. `id` is a snowflake (`int` or `str`,
 sent as `str`); `type` is `"user"`, `"role"` or `"channel"` (raises otherwise).
 `to_dict()` → `{"id": "<snowflake>", "type": "user"}`.
 
 ## `UserSelect`, `RoleSelect`, `MentionableSelect`, `ChannelSelect`
-**Source:** [src/disunity/models/components.py:846](src/disunity/models/components.py:846),
-[:876](src/disunity/models/components.py:876), [:884](src/disunity/models/components.py:884),
-[:895](src/disunity/models/components.py:895) (shared base `_AutoSelect` at
-[:765](src/disunity/models/components.py:765))
+**Source:** [src/disunity/models/components.py:886](src/disunity/models/components.py:886),
+[:916](src/disunity/models/components.py:916), [:924](src/disunity/models/components.py:924),
+[:935](src/disunity/models/components.py:935) (shared base `_AutoSelect` at
+[:805](src/disunity/models/components.py:805))
 
 Native selects with types 5, 6, 7 and 8. All parameters after `custom_id` are keyword-only:
 
@@ -414,7 +414,7 @@ row = ActionRow([RoleSelect("pick-role", placeholder="Pick a role", max_values=3
 ```
 
 ## `Label`
-**Source:** [src/disunity/models/components.py:935](src/disunity/models/components.py:935)
+**Source:** [src/disunity/models/components.py:975](src/disunity/models/components.py:975)
 
 `Label(label, component, *, description=None, id=None)` (type 18) wraps one modal input and carries its
 label. **Modals only**, at the top level.

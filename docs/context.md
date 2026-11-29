@@ -3,7 +3,7 @@
 `Context` is the object passed to every handler. It subclasses `Interaction`. You normally do not
 construct it — the server builds `Context(self, received)` per interaction.
 
-- `Context`: [src/disunity/models/context.py:79](src/disunity/models/context.py:79)
+- `Context`: [src/disunity/models/context.py:88](src/disunity/models/context.py:88)
 - `Interaction` (base): [src/disunity/models/interaction.py:47](src/disunity/models/interaction.py:47)
 
 Import for type hints: `from disunity.models import Context` (not exported at top level).
@@ -21,7 +21,7 @@ Import for type hints: `from disunity.models import Context` (not exported at to
 
 ## `await ctx.callback(...)`
 
-**Source:** [src/disunity/models/context.py:113](src/disunity/models/context.py:113)
+**Source:** [src/disunity/models/context.py:124](src/disunity/models/context.py:124)
 
 ```python
 async def callback(self, content=None, embeds=None, components=None,
@@ -104,7 +104,7 @@ return await ctx.callback(components=[TextDisplay("# Hello"), Separator(), Actio
 
 ## `await ctx.followup(...)`
 
-**Source:** [src/disunity/models/context.py:214](src/disunity/models/context.py:214)
+**Source:** [src/disunity/models/context.py:220](src/disunity/models/context.py:220)
 
 ```python
 async def followup(self, content=None, embeds=None, components=None,
@@ -134,7 +134,7 @@ need no `?with_components=true` query parameter (webhooks owned by the applicati
 components). Legacy followups are unchanged.
 
 **Raises:** `errors.InvalidMethodUse` if `self.acked` is `False` ("Cannot followup an interaction that
-hasn't been acked"). **Returns:** `Message` ([src/disunity/models/message.py:22](src/disunity/models/message.py:22))
+hasn't been acked"). **Returns:** `Message` ([src/disunity/models/message.py:30](src/disunity/models/message.py:30))
 wrapping the created message, carrying the interaction token for later edit/delete.
 
 ```python
@@ -148,7 +148,7 @@ async def report(self, ctx):
 deferred response when the first followup arrives and answers 10015. `followup` retries 10015 up to
 3 times (sleeping 0.5s, 1s, 2s — `UNKNOWN_WEBHOOK_RETRY_DELAYS`) as long as it is within 10s of the
 deferral (`UNKNOWN_WEBHOOK_RETRY_WINDOW`, `ctx.deferred_at`); see `_webhook_request`
-([context.py:454](src/disunity/models/context.py:454)). It logs a warning with `ctx.timing_summary()`
+([context.py:462](src/disunity/models/context.py:462)). It logs a warning with `ctx.timing_summary()`
 on success-after-retry and on final failure, then re-raises `HTTPRequestError`.
 
 > Interaction tokens expire ~15 minutes after the interaction. `followup` after that raises
@@ -159,7 +159,7 @@ on success-after-retry and on final failure, then re-raises `HTTPRequestError`.
 
 ## `await ctx.edit_original(...)`, `get_original()`, `delete_original()`
 
-**Source:** [src/disunity/models/context.py:297](src/disunity/models/context.py:297),
+**Source:** [src/disunity/models/context.py:302](src/disunity/models/context.py:302),
 [:380](src/disunity/models/context.py:380), [:385](src/disunity/models/context.py:385)
 
 ```python
@@ -225,7 +225,7 @@ async def report(self, ctx):
 
 ## `await ctx.modal_response(modal)`
 
-**Source:** [src/disunity/models/context.py:513](src/disunity/models/context.py:513)
+**Source:** [src/disunity/models/context.py:521](src/disunity/models/context.py:521)
 
 Returns `{"type": 9, "data": modal.to_dict()}` to open a modal. The interaction must **not** already
 be acknowledged (you cannot open a modal after `callback`/defer). `modal` is a
@@ -249,7 +249,7 @@ components, see [components.md](components.md#label).
 
 ## `Context` attributes
 
-Set in `Context.__init__` ([context.py:80](src/disunity/models/context.py:80)) and the `Interaction`
+Set in `Context.__init__` ([context.py:89](src/disunity/models/context.py:89)) and the `Interaction`
 base ([interaction.py:48](src/disunity/models/interaction.py:48)):
 
 | Attribute | Type | Meaning |
@@ -284,12 +284,12 @@ base ([interaction.py:48](src/disunity/models/interaction.py:48)):
 | `modal_values` | `list[dict] \| None` | Modal submits: every input component, **flattened** (see below). |
 | `_original_is_v2` | `bool` | Internal: whether the original response is a Components V2 message (decides if `edit_original` is a V2 edit and whether it clears `content` / `embeds`). Starts as the V2 flag of `ctx.raw["message"]`. |
 
-Helper: `timing_summary() -> str` ([context.py:488](src/disunity/models/context.py:488)) gives
+Helper: `timing_summary() -> str` ([context.py:496](src/disunity/models/context.py:496)) gives
 human-readable latency (received/deferred/now relative to creation).
 
 ### Resolved option helpers
 
-**Source:** [src/disunity/models/context.py:415](src/disunity/models/context.py:415)
+**Source:** [src/disunity/models/context.py:402](src/disunity/models/context.py:402)
 
 Options of type user/channel/role/mentionable/attachment arrive as an id in `ctx.options`; the objects
 live in `ctx.resolved`. These helpers look them up (ids are normalized with `str()`, since the

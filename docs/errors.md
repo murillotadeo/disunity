@@ -31,7 +31,7 @@ text, `.code` is `None`.
 ### `InvalidMethodUse(reason)`
 **Source:** [src/disunity/errors.py:5](src/disunity/errors.py:5)
 Raised when an API is used incorrectly:
-- `ctx.followup(...)` before the interaction is acked ([context.py:248](src/disunity/models/context.py:248)).
+- `ctx.followup(...)` before the interaction is acked ([context.py:260](src/disunity/models/context.py:260)).
 - `ctx.check_user()` on a non-component interaction ([interaction.py:130](src/disunity/models/interaction.py:130)).
 - Router: a sub command arrives for a base registered as a plain command, not via `@Package.sub`
   ([server.py:386](src/disunity/server.py:386)).
@@ -68,11 +68,11 @@ No registered `@Package.autocomplete` for the command.
 ## Model-local exceptions
 
 ### `MissingTokenError(func_name)`
-**Source:** [src/disunity/models/message.py:10](src/disunity/models/message.py:10)
+**Source:** [src/disunity/models/message.py:18](src/disunity/models/message.py:18)
 Raised by `Message.edit_as_bot` / `Message.delete_as_bot` when the server has no `bot_token`.
 
 ### `ExpiredInteractionError()`
-**Source:** [src/disunity/models/message.py:15](src/disunity/models/message.py:15)
+**Source:** [src/disunity/models/message.py:23](src/disunity/models/message.py:23)
 Raised by `Message.edit_as_webhook` when Discord returns error code `10015` (unknown webhook) or
 `50027` (invalid webhook token) — i.e. the interaction token expired.
 

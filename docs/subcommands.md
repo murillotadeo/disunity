@@ -70,7 +70,7 @@ replaces the plain command.
 ## Routing & dispatch
 
 `_resolve_command` ([server.py:371](src/disunity/server.py:371)) uses `split_sub_command`
-([context.py:31](src/disunity/models/context.py:31)) on `data.options`:
+([context.py:40](src/disunity/models/context.py:40)) on `data.options`:
 
 1. **Group** — first option has type 2: group = its name, sub command = its first nested option.
 2. **Direct sub command** — first option has type 1.

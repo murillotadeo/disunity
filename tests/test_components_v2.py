@@ -242,7 +242,7 @@ def test_container():
         "type": 17,
         "components": [{"type": 10, "content": "x"}],
     }
-    assert Container([], accent_color=0).to_dict()["accent_color"] == 0
+    assert Container(["x"], accent_color=0).to_dict()["accent_color"] == 0
 
 
 def test_container_errors():
@@ -566,3 +566,11 @@ def test_iter_components():
     assert row in walked
     assert sum(isinstance(w, dict) for w in walked) == 2
     assert sum(isinstance(w, TextDisplay) for w in walked) == 2
+
+
+def test_container_child_count():
+    assert len(Container([TextDisplay("x")] * 40).to_dict()["components"]) == 40
+    with pytest.raises(errors.ComponentsV2Error, match="1 to 40"):
+        Container([TextDisplay("x")] * 41)
+    with pytest.raises(errors.ComponentsV2Error, match="1 to 40"):
+        Container([])

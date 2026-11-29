@@ -706,6 +706,9 @@ class Container:
             ):
                 _fail(f"Container does not accept {type(comp).__name__} as a child")
             built.append(comp)
+        if not 1 <= len(built) <= 40:
+            # Discord: "Must be between 1 and 40 in length" (verified live, not in its docs).
+            _fail(f"Container accepts 1 to 40 components, got {len(built)}")
         if accent_color is not None and (
             isinstance(accent_color, bool)
             or not isinstance(accent_color, int)
